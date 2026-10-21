@@ -1,0 +1,83 @@
+{
+  "schema_version": "1.0",
+  "hypotheses": [
+    {
+      "id": "VI-H01",
+      "hypothesis_ru": "Стабильное положение слотов ускоряет повторный выбор",
+      "protocol_ru": "Постоянная панель против перемешиваемой после одинакового обучения",
+      "metrics_ru": "Время выбора и доля ошибок",
+      "case_ids": [
+        "minecraft",
+        "rust"
+      ],
+      "status": "vi-interpretation",
+      "tested": false,
+      "results": null
+    },
+    {
+      "id": "VI-H02",
+      "hypothesis_ru": "Форма и цвет вместе повышают различимость состояний",
+      "protocol_ru": "Полноцветный и монохромный режимы; контроль опыта и цветового зрения",
+      "metrics_ru": "Ошибки идентификации",
+      "case_ids": [
+        "diablo2",
+        "genshin"
+      ],
+      "status": "vi-interpretation",
+      "tested": false,
+      "results": null
+    },
+    {
+      "id": "VI-H03",
+      "hypothesis_ru": "Составной знак уменьшает переходы внимания между панелями",
+      "protocol_ru": "Цена, запас и доступность вместе против раздельного показа",
+      "metrics_ru": "Время решения; ошибки покупки",
+      "case_ids": [
+        "tft-desktop",
+        "arknights"
+      ],
+      "status": "vi-interpretation",
+      "tested": false,
+      "results": null
+    },
+    {
+      "id": "VI-H04",
+      "hypothesis_ru": "Контекстная видимость уменьшает шум ценой риска пропуска",
+      "protocol_ru": "Постоянный сигнал против условного появления",
+      "metrics_ru": "Пропуски; время реакции",
+      "case_ids": [
+        "minecraft",
+        "rust"
+      ],
+      "status": "vi-interpretation",
+      "tested": false,
+      "results": null
+    },
+    {
+      "id": "VI-H05",
+      "hypothesis_ru": "Бейдж повышает частоту переходов в меню",
+      "protocol_ru": "Сравнить наличие и отсутствие бейджа с одинаковым содержимым",
+      "metrics_ru": "Открытия; понимание причины; ошибочные переходы",
+      "case_ids": [
+        "genshin",
+        "arknights"
+      ],
+      "status": "vi-interpretation",
+      "tested": false,
+      "results": null
+    },
+    {
+      "id": "VI-H06",
+      "hypothesis_ru": "Способ ввода меняет полезность раскладки",
+      "protocol_ru": "Mouse, touch и gamepad с одинаковыми задачами",
+      "metrics_ru": "Время; точность; перекрытие поля рукой",
+      "case_ids": [
+        "tft-desktop",
+        "tft-mobile"
+      ],
+      "status": "vi-interpretation",
+      "tested": false,
+      "results": null
+    }
+  ]
+}

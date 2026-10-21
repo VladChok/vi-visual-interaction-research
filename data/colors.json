@@ -1,0 +1,119 @@
+{
+  "schema_version": "1.0",
+  "colors": [
+    {
+      "id": "red",
+      "name_ru": "Красный",
+      "meaning_ru": "Урон/berserk в DOOM; запрет строительства Rust",
+      "source_ids": [
+        "doom-code",
+        "rust-ui"
+      ],
+      "status": "source-confirmed",
+      "caveat_ru": "Здоровье, враг, запрещённое действие и внимание — различные значения; красный не универсальное «плохо».",
+      "measured_hex": null
+    },
+    {
+      "id": "green",
+      "name_ru": "Зелёный",
+      "meaning_ru": "Защитный костюм DOOM; Set item в Diablo II",
+      "source_ids": [
+        "doom-code",
+        "d2-controls"
+      ],
+      "status": "source-confirmed",
+      "caveat_ru": "В других контекстах может означать poison, союзника, здоровье, растительный элемент.",
+      "measured_hex": null
+    },
+    {
+      "id": "yellow",
+      "name_ru": "Жёлтый",
+      "meaning_ru": "Горячая клавиша StarCraft; Rare item Diablo II",
+      "source_ids": [
+        "sc-hotkeys",
+        "d2-items"
+      ],
+      "status": "source-confirmed",
+      "caveat_ru": "Отличать клавишу, категорию предмета и предупреждение.",
+      "measured_hex": null
+    },
+    {
+      "id": "gold",
+      "name_ru": "Золотой",
+      "meaning_ru": "Unique item в Diablo II",
+      "source_ids": [
+        "d2-controls"
+      ],
+      "status": "source-confirmed",
+      "caveat_ru": "Золото как цвет не всегда валюта или максимальная сила.",
+      "measured_hex": null
+    },
+    {
+      "id": "orange",
+      "name_ru": "Оранжевый",
+      "meaning_ru": "Crafted item в Diablo II",
+      "source_ids": [
+        "d2-controls"
+      ],
+      "status": "source-confirmed",
+      "caveat_ru": "Не переносить оранжевую редкость между играми автоматически.",
+      "measured_hex": null
+    },
+    {
+      "id": "gray",
+      "name_ru": "Серый",
+      "meaning_ru": "Socketed / Ethereal item в Diablo II; неактивная вкладка оружия",
+      "source_ids": [
+        "d2-controls"
+      ],
+      "status": "source-confirmed",
+      "caveat_ru": "Неактивность и категория предмета — разные функции.",
+      "measured_hex": null
+    },
+    {
+      "id": "white",
+      "name_ru": "Белый",
+      "meaning_ru": "Normal item в Diablo II",
+      "source_ids": [
+        "d2-controls"
+      ],
+      "status": "source-confirmed",
+      "caveat_ru": "Нейтральный цвет может быть выбранным состоянием в другом UI.",
+      "measured_hex": null
+    },
+    {
+      "id": "blue-purple",
+      "name_ru": "Синий / фиолетовый",
+      "meaning_ru": "Magic item: источник использует и Violet, и blue",
+      "source_ids": [
+        "d2-items",
+        "d2-controls"
+      ],
+      "status": "source-conflict",
+      "caveat_ru": "Сохранено расхождение названий; HEX не определён без измерения оригинала.",
+      "measured_hex": null
+    },
+    {
+      "id": "cyan",
+      "name_ru": "Голубой",
+      "meaning_ru": "Пример палитры для льда/воздуха/дружеской сущности",
+      "source_ids": [
+        "genshin-elements"
+      ],
+      "status": "vi-interpretation",
+      "caveat_ru": "Точное соответствие игровым элементам не подтверждено этой статьёй.",
+      "measured_hex": null
+    },
+    {
+      "id": "teal",
+      "name_ru": "Бирюзовый",
+      "meaning_ru": "Условная палитра схемы Anemo",
+      "source_ids": [
+        "genshin-elements"
+      ],
+      "status": "vi-interpretation",
+      "caveat_ru": "Цвет схемы не извлечён из ассета Genshin.",
+      "measured_hex": null
+    }
+  ]
+}

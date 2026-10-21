@@ -1,0 +1,1701 @@
+{
+  "schema_version": "1.0",
+  "symbols": [
+    {
+      "id": "health-heart",
+      "name_ru": "Сердце / здоровье",
+      "asset": "assets/symbols/health-heart.svg",
+      "shape": "heart",
+      "color": "red",
+      "hex": "#e25462",
+      "image_description_ru": "Две округлые верхние доли сходятся в нижнее острие.",
+      "elements_ru": [
+        "Две округлые верхние доли сходятся в нижнее острие.",
+        "Цвет red (#e25462) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Запас жизни",
+      "context_ru": "Потеря здоровья; лечение",
+      "case_ids": [
+        "minecraft",
+        "wow-classic"
+      ],
+      "source_ids": [
+        "minecraft-controls"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Форма сердца может кодировать единицы здоровья; это не общий знак подтверждения.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "health-orb",
+      "name_ru": "Сфера жизни",
+      "asset": "assets/symbols/health-orb.svg",
+      "shape": "orb",
+      "color": "red",
+      "hex": "#e25462",
+      "image_description_ru": "Круг с горизонтальной линией уровня и коротким бликом.",
+      "elements_ru": [
+        "Круг с горизонтальной линией уровня и коротким бликом.",
+        "Цвет red (#e25462) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Запас жизни",
+      "context_ru": "Бой и восстановление",
+      "case_ids": [
+        "diablo2"
+      ],
+      "source_ids": [
+        "d2-stats",
+        "d2-controls"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Заполнение сосуда делает запас похожим на физический объём.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "mana-orb",
+      "name_ru": "Сфера маны",
+      "asset": "assets/symbols/mana-orb.svg",
+      "shape": "orb",
+      "color": "blue",
+      "hex": "#4b99ee",
+      "image_description_ru": "Круг с горизонтальной линией уровня и коротким бликом.",
+      "elements_ru": [
+        "Круг с горизонтальной линией уровня и коротким бликом.",
+        "Цвет blue (#4b99ee) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Ресурс умений",
+      "context_ru": "Затраты на способности",
+      "case_ids": [
+        "diablo2"
+      ],
+      "source_ids": [
+        "d2-stats",
+        "d2-controls"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Симметрия с жизнью сопоставляет два разных ограничения действия.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "resource-bar",
+      "name_ru": "Полоса ресурса",
+      "asset": "assets/symbols/resource-bar.svg",
+      "shape": "bar",
+      "color": "green",
+      "hex": "#69ba78",
+      "image_description_ru": "Горизонтальный контур содержит частично заполненную полосу.",
+      "elements_ru": [
+        "Горизонтальный контур содержит частично заполненную полосу.",
+        "Цвет green (#69ba78) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Текущее значение относительно максимума",
+      "context_ru": "Бой; управление ресурсом",
+      "case_ids": [
+        "wow-retail",
+        "lol",
+        "valheim"
+      ],
+      "source_ids": [
+        "valheim-food"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Длина и цвет являются независимыми каналами; цвет не задаёт единицу измерения.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "armor",
+      "name_ru": "Щит / защита",
+      "asset": "assets/symbols/armor.svg",
+      "shape": "shield",
+      "color": "blue",
+      "hex": "#4b99ee",
+      "image_description_ru": "Замкнутый щит с заострением снизу и центральной линией.",
+      "elements_ru": [
+        "Замкнутый щит с заострением снизу и центральной линией.",
+        "Цвет blue (#4b99ee) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Броня или временное поглощение",
+      "context_ru": "Получение урона",
+      "case_ids": [
+        "doom",
+        "hsr"
+      ],
+      "source_ids": [
+        "doom-code",
+        "hsr-combat"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Одинаковая форма может означать постоянный стат или временный эффект.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "stamina",
+      "name_ru": "Молния / энергия",
+      "asset": "assets/symbols/stamina.svg",
+      "shape": "bolt",
+      "color": "yellow",
+      "hex": "#e7cd61",
+      "image_description_ru": "Ломаный силуэт молнии.",
+      "elements_ru": [
+        "Ломаный силуэт молнии.",
+        "Цвет yellow (#e7cd61) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Условный символ способности действовать",
+      "context_ru": "Бег, атаки, расход энергии",
+      "case_ids": [
+        "diablo2",
+        "valheim"
+      ],
+      "source_ids": [
+        "d2-controls",
+        "valheim-food"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Энергия движения и энергия входа в миссию — разные ресурсы.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "thirst",
+      "name_ru": "Капля / вода",
+      "asset": "assets/symbols/thirst.svg",
+      "shape": "drop",
+      "color": "blue",
+      "hex": "#4b99ee",
+      "image_description_ru": "Каплевидный контур с острым верхом.",
+      "elements_ru": [
+        "Каплевидный контур с острым верхом.",
+        "Цвет blue (#4b99ee) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Вода или гидратация",
+      "context_ru": "Выживание",
+      "case_ids": [
+        "rust"
+      ],
+      "source_ids": [
+        "rust-ui"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Капля нуждается в контексте: это может быть ресурс, стихия или эффект.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "food",
+      "name_ru": "Еда",
+      "asset": "assets/symbols/food.svg",
+      "shape": "food",
+      "color": "orange",
+      "hex": "#e6a165",
+      "image_description_ru": "Овальная порция на диагональной косточке.",
+      "elements_ru": [
+        "Овальная порция на диагональной косточке.",
+        "Цвет orange (#e6a165) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Пища или действующий пищевой бонус",
+      "context_ru": "Подготовка и выживание",
+      "case_ids": [
+        "minecraft",
+        "valheim"
+      ],
+      "source_ids": [
+        "valheim-food"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "В Valheim пища меняет возможности; механика не равна голоду во всех играх.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "oxygen",
+      "name_ru": "Пузырьки / воздух",
+      "asset": "assets/symbols/oxygen.svg",
+      "shape": "air",
+      "color": "cyan",
+      "hex": "#78d7e1",
+      "image_description_ru": "Три окружности разных размеров.",
+      "elements_ru": [
+        "Три окружности разных размеров.",
+        "Цвет cyan (#78d7e1) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Запас дыхания",
+      "context_ru": "Нахождение под водой",
+      "case_ids": [
+        "minecraft"
+      ],
+      "source_ids": [
+        "minecraft-controls"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Появление только в нужном состоянии может уменьшать постоянный шум.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "ammo",
+      "name_ru": "Боеприпасы",
+      "asset": "assets/symbols/ammo.svg",
+      "shape": "ammo",
+      "color": "yellow",
+      "hex": "#e7cd61",
+      "image_description_ru": "Два вертикальных патрона с острыми верхушками.",
+      "elements_ru": [
+        "Два вертикальных патрона с острыми верхушками.",
+        "Цвет yellow (#e7cd61) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Остаток патронов",
+      "context_ru": "Стрельба и перезарядка",
+      "case_ids": [
+        "doom",
+        "valorant"
+      ],
+      "source_ids": [
+        "doom-code",
+        "valorant-guide"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Число патронов и оружие образуют составной знак.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "avatar-state",
+      "name_ru": "Лицо как индикатор",
+      "asset": "assets/symbols/avatar-state.svg",
+      "shape": "face",
+      "color": "orange",
+      "hex": "#e6a165",
+      "image_description_ru": "Округлая голова, две короткие линии глаз и линия рта.",
+      "elements_ru": [
+        "Округлая голова, две короткие линии глаз и линия рта.",
+        "Цвет orange (#e6a165) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Состояние персонажа",
+      "context_ru": "Урон и направление угрозы",
+      "case_ids": [
+        "doom"
+      ],
+      "source_ids": [
+        "doom-code"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Выражение лица может усиливать числовой сигнал, но эмоциональное воздействие требует проверки.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "access-key",
+      "name_ru": "Ключ доступа",
+      "asset": "assets/symbols/access-key.svg",
+      "shape": "key",
+      "color": "yellow",
+      "hex": "#e7cd61",
+      "image_description_ru": "Кольцо с диагональным стержнем и двумя зубцами.",
+      "elements_ru": [
+        "Кольцо с диагональным стержнем и двумя зубцами.",
+        "Цвет yellow (#e7cd61) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Разрешение пройти или открыть",
+      "context_ru": "Исследование; двери",
+      "case_ids": [
+        "doom"
+      ],
+      "source_ids": [
+        "doom-code"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Ключ связывает предмет и условие доступа. Цвет ключа — категория, не величина.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "death",
+      "name_ru": "Череп",
+      "asset": "assets/symbols/death.svg",
+      "shape": "skull",
+      "color": "white",
+      "hex": "#e9edf2",
+      "image_description_ru": "Череп с двумя тёмными глазницами и зубцами снизу.",
+      "elements_ru": [
+        "Череп с двумя тёмными глазницами и зубцами снизу.",
+        "Цвет white (#e9edf2) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Смерть или опасность",
+      "context_ru": "Критическое состояние",
+      "case_ids": [
+        "doom",
+        "wow-classic"
+      ],
+      "source_ids": [
+        "doom-code"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Одна форма может описывать событие, объект или предупреждение.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "attack",
+      "name_ru": "Меч / атака",
+      "asset": "assets/symbols/attack.svg",
+      "shape": "sword",
+      "color": "red",
+      "hex": "#e25462",
+      "image_description_ru": "Диагональный клинок, рукоять и поперечная гарда.",
+      "elements_ru": [
+        "Диагональный клинок, рукоять и поперечная гарда.",
+        "Цвет red (#e25462) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Атакующее действие",
+      "context_ru": "Выбор цели",
+      "case_ids": [
+        "starcraft",
+        "lol"
+      ],
+      "source_ids": [
+        "sc-commands",
+        "lol-guide"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Визуальная команда должна различаться с перемещением к той же точке.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "crosshair",
+      "name_ru": "Прицел",
+      "asset": "assets/symbols/crosshair.svg",
+      "shape": "target",
+      "color": "white",
+      "hex": "#e9edf2",
+      "image_description_ru": "Круг и четыре луча прицельного перекрестия.",
+      "elements_ru": [
+        "Круг и четыре луча прицельного перекрестия.",
+        "Цвет white (#e9edf2) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Точка наведения",
+      "context_ru": "Прицеливание",
+      "case_ids": [
+        "valorant"
+      ],
+      "source_ids": [
+        "valorant-guide"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Центр связывает взгляд с предполагаемым действием; не гарантирует попадание.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "move",
+      "name_ru": "Стрелка перемещения",
+      "asset": "assets/symbols/move.svg",
+      "shape": "arrow",
+      "color": "green",
+      "hex": "#69ba78",
+      "image_description_ru": "Горизонтальная стрелка направлена вправо.",
+      "elements_ru": [
+        "Горизонтальная стрелка направлена вправо.",
+        "Цвет green (#69ba78) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Идти в указанную точку",
+      "context_ru": "Управление юнитами",
+      "case_ids": [
+        "starcraft"
+      ],
+      "source_ids": [
+        "sc-commands"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Направление само по себе не раскрывает реакцию на встреченного врага.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "stop",
+      "name_ru": "Остановка",
+      "asset": "assets/symbols/stop.svg",
+      "shape": "stop",
+      "color": "white",
+      "hex": "#e9edf2",
+      "image_description_ru": "Заполненный квадрат со слегка округлёнными углами.",
+      "elements_ru": [
+        "Заполненный квадрат со слегка округлёнными углами.",
+        "Цвет white (#e9edf2) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Прекратить текущую команду",
+      "context_ru": "Управление юнитами",
+      "case_ids": [
+        "starcraft"
+      ],
+      "source_ids": [
+        "sc-commands"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Stop и Hold Position следует хранить отдельными действиями.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "rally",
+      "name_ru": "Флаг / точка сбора",
+      "asset": "assets/symbols/rally.svg",
+      "shape": "flag",
+      "color": "yellow",
+      "hex": "#e7cd61",
+      "image_description_ru": "Вертикальное древко и полотнище с вырезом справа.",
+      "elements_ru": [
+        "Вертикальное древко и полотнище с вырезом справа.",
+        "Цвет yellow (#e7cd61) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Назначенная позиция",
+      "context_ru": "Производство и сбор войск",
+      "case_ids": [
+        "starcraft"
+      ],
+      "source_ids": [
+        "sc-hotkeys"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Флаг переводит действие в будущую пространственную цель.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "minimap",
+      "name_ru": "Миникарта",
+      "asset": "assets/symbols/minimap.svg",
+      "shape": "map",
+      "color": "green",
+      "hex": "#69ba78",
+      "image_description_ru": "Квадратный контур, маршрут и треугольный указатель.",
+      "elements_ru": [
+        "Квадратный контур, маршрут и треугольный указатель.",
+        "Цвет green (#69ba78) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Локальная модель пространства",
+      "context_ru": "Навигация и контроль",
+      "case_ids": [
+        "starcraft",
+        "lol"
+      ],
+      "source_ids": [
+        "sc-hotkeys"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Карта — составной виджет с собственной системой координат.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "ping",
+      "name_ru": "Метка / пинг",
+      "asset": "assets/symbols/ping.svg",
+      "shape": "ping",
+      "color": "yellow",
+      "hex": "#e7cd61",
+      "image_description_ru": "Каплевидная метка остриём вниз с точкой в центре.",
+      "elements_ru": [
+        "Каплевидная метка остриём вниз с точкой в центре.",
+        "Цвет yellow (#e7cd61) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Указание позиции другим",
+      "context_ru": "Командная коммуникация",
+      "case_ids": [
+        "valorant",
+        "lol"
+      ],
+      "source_ids": [
+        "valorant-guide"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Временность, автор и тип пинга важны не меньше формы.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "quest-available",
+      "name_ru": "Восклицательный знак",
+      "asset": "assets/symbols/quest-available.svg",
+      "shape": "quest",
+      "color": "yellow",
+      "hex": "#e7cd61",
+      "image_description_ru": "Вертикальный штрих с отдельной точкой внизу.",
+      "elements_ru": [
+        "Вертикальный штрих с отдельной точкой внизу.",
+        "Цвет yellow (#e7cd61) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Предлагаемая задача; требует проверки версии",
+      "context_ru": "Поиск заданий",
+      "case_ids": [
+        "wow-classic"
+      ],
+      "source_ids": [
+        "wow-history"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Смысл берётся из игровой конвенции, а не из универсального значения пунктуации.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "quest-return",
+      "name_ru": "Вопросительный знак",
+      "asset": "assets/symbols/quest-return.svg",
+      "shape": "question",
+      "color": "yellow",
+      "hex": "#e7cd61",
+      "image_description_ru": "Изогнутый вопросительный штрих и точка.",
+      "elements_ru": [
+        "Изогнутый вопросительный штрих и точка.",
+        "Цвет yellow (#e7cd61) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Возврат к заданию; требует проверки версии",
+      "context_ru": "Работа с заданиями",
+      "case_ids": [
+        "wow-classic"
+      ],
+      "source_ids": [
+        "wow-history"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Похожие знаки должны различать доступность, прогресс и сдачу.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "inventory",
+      "name_ru": "Сумка",
+      "asset": "assets/symbols/inventory.svg",
+      "shape": "bag",
+      "color": "orange",
+      "hex": "#e6a165",
+      "image_description_ru": "Прямоугольная сумка, ручка и поперечный клапан.",
+      "elements_ru": [
+        "Прямоугольная сумка, ручка и поперечный клапан.",
+        "Цвет orange (#e6a165) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Контейнер предметов",
+      "context_ru": "Открытие инвентаря",
+      "case_ids": [
+        "wow-retail",
+        "minecraft"
+      ],
+      "source_ids": [
+        "wow-edit",
+        "minecraft-controls"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Предметная метафора скрывает объём и правила хранения.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "inventory-grid",
+      "name_ru": "Сетка инвентаря",
+      "asset": "assets/symbols/inventory-grid.svg",
+      "shape": "grid",
+      "color": "white",
+      "hex": "#e9edf2",
+      "image_description_ru": "Квадрат разделён на девять ячеек.",
+      "elements_ru": [
+        "Квадрат разделён на девять ячеек.",
+        "Цвет white (#e9edf2) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Размещение и сортировка",
+      "context_ru": "Управление предметами",
+      "case_ids": [
+        "diablo2",
+        "minecraft"
+      ],
+      "source_ids": [
+        "d2-basics",
+        "minecraft-controls"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Размер и соседство ячеек могут быть частью игровой механики.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "active-slot",
+      "name_ru": "Рамка активного слота",
+      "asset": "assets/symbols/active-slot.svg",
+      "shape": "slot",
+      "color": "yellow",
+      "hex": "#e7cd61",
+      "image_description_ru": "Две вложенные прямоугольные рамки.",
+      "elements_ru": [
+        "Две вложенные прямоугольные рамки.",
+        "Цвет yellow (#e7cd61) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Текущий предмет или действие",
+      "context_ru": "Выбор на панели",
+      "case_ids": [
+        "minecraft",
+        "rust"
+      ],
+      "source_ids": [
+        "minecraft-education"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Стабильное место может поддерживать привычку к выбору; это проверяемая гипотеза.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "potion",
+      "name_ru": "Флакон",
+      "asset": "assets/symbols/potion.svg",
+      "shape": "potion",
+      "color": "red",
+      "hex": "#e25462",
+      "image_description_ru": "Флакон с узким горлышком и цветным содержимым снизу.",
+      "elements_ru": [
+        "Флакон с узким горлышком и цветным содержимым снизу.",
+        "Цвет red (#e25462) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Расходник восстановления",
+      "context_ru": "Быстрый доступ в бою",
+      "case_ids": [
+        "diablo2"
+      ],
+      "source_ids": [
+        "d2-basics"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Форма задаёт семейство предметов; цвет и подпись различают эффект.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "timer",
+      "name_ru": "Часы",
+      "asset": "assets/symbols/timer.svg",
+      "shape": "clock",
+      "color": "white",
+      "hex": "#e9edf2",
+      "image_description_ru": "Окружность с двумя соединёнными стрелками.",
+      "elements_ru": [
+        "Окружность с двумя соединёнными стрелками.",
+        "Цвет white (#e9edf2) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Время до события",
+      "context_ru": "Фаза подготовки",
+      "case_ids": [
+        "tft-desktop",
+        "tft-mobile"
+      ],
+      "source_ids": [
+        "tft-mobile"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Важно различать время фазы, действия и срока награды.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "cooldown",
+      "name_ru": "Затемнение и отсчёт",
+      "asset": "assets/symbols/cooldown.svg",
+      "shape": "cooldown",
+      "color": "gray",
+      "hex": "#9ba5b4",
+      "image_description_ru": "Квадратная ячейка, полупрозрачный круговой сектор и цифра 3.",
+      "elements_ru": [
+        "Квадратная ячейка, полупрозрачный круговой сектор и цифра 3.",
+        "Цвет gray (#9ba5b4) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Временная недоступность",
+      "context_ru": "Повторное применение умения",
+      "case_ids": [
+        "wow-retail",
+        "lol",
+        "genshin"
+      ],
+      "source_ids": [
+        "lol-guide",
+        "genshin-icon"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Значок, числовой отсчёт и маска могут совместно кодировать состояние.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "buff",
+      "name_ru": "Усиление",
+      "asset": "assets/symbols/buff.svg",
+      "shape": "up",
+      "color": "green",
+      "hex": "#69ba78",
+      "image_description_ru": "Толстая стрелка вверх.",
+      "elements_ru": [
+        "Толстая стрелка вверх.",
+        "Цвет green (#69ba78) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Положительное изменение в заданном контексте",
+      "context_ru": "Временный эффект",
+      "case_ids": [
+        "wow-classic",
+        "lol"
+      ],
+      "source_ids": [
+        "lol-guide"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Положительность зависит от адресата и цели игрока.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "debuff",
+      "name_ru": "Ослабление",
+      "asset": "assets/symbols/debuff.svg",
+      "shape": "down",
+      "color": "purple",
+      "hex": "#ba8be8",
+      "image_description_ru": "Толстая стрелка вниз.",
+      "elements_ru": [
+        "Толстая стрелка вниз.",
+        "Цвет purple (#ba8be8) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Отрицательный эффект в заданном контексте",
+      "context_ru": "Временный эффект",
+      "case_ids": [
+        "wow-classic",
+        "genshin"
+      ],
+      "source_ids": [
+        "genshin-icon"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Не переносить зелёный/красный бинарный код на все статусы.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "lock",
+      "name_ru": "Замок",
+      "asset": "assets/symbols/lock.svg",
+      "shape": "lock",
+      "color": "gray",
+      "hex": "#9ba5b4",
+      "image_description_ru": "Прямоугольный корпус, дужка и отверстие.",
+      "elements_ru": [
+        "Прямоугольный корпус, дужка и отверстие.",
+        "Цвет gray (#9ba5b4) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Недоступно; либо сохранено от изменения",
+      "context_ru": "Магазин; прогресс",
+      "case_ids": [
+        "tft-desktop",
+        "arknights"
+      ],
+      "source_ids": [
+        "tft-planner",
+        "arknights-stars"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Замок неоднозначен: запрет доступа и удержание выбора — разные отношения.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "currency",
+      "name_ru": "Монета",
+      "asset": "assets/symbols/currency.svg",
+      "shape": "coin",
+      "color": "gold",
+      "hex": "#e2bb63",
+      "image_description_ru": "Два концентрических круга и центральный штрих.",
+      "elements_ru": [
+        "Два концентрических круга и центральный штрих.",
+        "Цвет gold (#e2bb63) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Экономический ресурс",
+      "context_ru": "Покупка",
+      "case_ids": [
+        "lol",
+        "tft-desktop",
+        "valorant"
+      ],
+      "source_ids": [
+        "lol-guide",
+        "valorant-guide"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Цена должна быть связана с конкретной валютой, а не только с числом.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "premium-currency",
+      "name_ru": "Кристалл / валюта",
+      "asset": "assets/symbols/premium-currency.svg",
+      "shape": "gem",
+      "color": "purple",
+      "hex": "#ba8be8",
+      "image_description_ru": "Огранённый ромб с внутренними линиями.",
+      "elements_ru": [
+        "Огранённый ромб с внутренними линиями.",
+        "Цвет purple (#ba8be8) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Условная отдельная валюта",
+      "context_ru": "Метаигра; обмен",
+      "case_ids": [
+        "genshin",
+        "arknights"
+      ],
+      "source_ids": [
+        "arknights-stars"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Различать валюту, расходный билет и награду; форма кристалла не доказывает платность.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "rarity-star",
+      "name_ru": "Звезда редкости",
+      "asset": "assets/symbols/rarity-star.svg",
+      "shape": "star",
+      "color": "gold",
+      "hex": "#e2bb63",
+      "image_description_ru": "Пятиконечная звезда.",
+      "elements_ru": [
+        "Пятиконечная звезда.",
+        "Цвет gold (#e2bb63) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Категория редкости или уровень",
+      "context_ru": "Коллекция; усиление",
+      "case_ids": [
+        "arknights",
+        "tft-desktop"
+      ],
+      "source_ids": [
+        "arknights-stars"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Звёзды редкости операторов и звёзды улучшения юнита нельзя смешивать.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "rarity-frame",
+      "name_ru": "Рамка категории",
+      "asset": "assets/symbols/rarity-frame.svg",
+      "shape": "rarity",
+      "color": "purple",
+      "hex": "#ba8be8",
+      "image_description_ru": "Карточка, три строки и три точки снизу.",
+      "elements_ru": [
+        "Карточка, три строки и три точки снизу.",
+        "Цвет purple (#ba8be8) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Класс предмета или персонажа",
+      "context_ru": "Инвентарь; получение",
+      "case_ids": [
+        "diablo2",
+        "genshin"
+      ],
+      "source_ids": [
+        "d2-items"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Категория редкости не является линейной мерой полезности.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "reroll",
+      "name_ru": "Повторный выбор",
+      "asset": "assets/symbols/reroll.svg",
+      "shape": "refresh",
+      "color": "blue",
+      "hex": "#4b99ee",
+      "image_description_ru": "Незамкнутая круговая стрелка.",
+      "elements_ru": [
+        "Незамкнутая круговая стрелка.",
+        "Цвет blue (#4b99ee) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Обновление набора предложений",
+      "context_ru": "Магазин",
+      "case_ids": [
+        "tft-desktop",
+        "tft-mobile"
+      ],
+      "source_ids": [
+        "tft-planner"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Круговая стрелка сообщает повторение, но не цену и не вероятности.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "board-cell",
+      "name_ru": "Ячейка поля",
+      "asset": "assets/symbols/board-cell.svg",
+      "shape": "hex",
+      "color": "blue",
+      "hex": "#4b99ee",
+      "image_description_ru": "Шестиугольник с точкой в центре.",
+      "elements_ru": [
+        "Шестиугольник с точкой в центре.",
+        "Цвет blue (#4b99ee) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Допустимая позиция",
+      "context_ru": "Подготовка расстановки",
+      "case_ids": [
+        "tft-desktop"
+      ],
+      "source_ids": [
+        "tft-mobile"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Положение меняет действие объекта без изменения самого значка.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "party",
+      "name_ru": "Отряд",
+      "asset": "assets/symbols/party.svg",
+      "shape": "team",
+      "color": "cyan",
+      "hex": "#78d7e1",
+      "image_description_ru": "Два условных силуэта людей разного размера.",
+      "elements_ru": [
+        "Два условных силуэта людей разного размера.",
+        "Цвет cyan (#78d7e1) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Набор управляемых персонажей",
+      "context_ru": "Выбор и переключение",
+      "case_ids": [
+        "genshin",
+        "hsr"
+      ],
+      "source_ids": [
+        "genshin-elements",
+        "hsr-combat"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Портрет плюс ресурс и индикатор активности образуют составной знак.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "turn-order",
+      "name_ru": "Порядок ходов",
+      "asset": "assets/symbols/turn-order.svg",
+      "shape": "queue",
+      "color": "white",
+      "hex": "#e9edf2",
+      "image_description_ru": "Две ячейки слева и стрелка последовательности справа.",
+      "elements_ru": [
+        "Две ячейки слева и стрелка последовательности справа.",
+        "Цвет white (#e9edf2) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Последовательность действий",
+      "context_ru": "Пошаговый бой",
+      "case_ids": [
+        "hsr"
+      ],
+      "source_ids": [
+        "hsr-combat"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Вертикальная последовательность может служить прогнозом; конкретный HUD требует фиксации.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "craft",
+      "name_ru": "Молоток / создание",
+      "asset": "assets/symbols/craft.svg",
+      "shape": "hammer",
+      "color": "orange",
+      "hex": "#e6a165",
+      "image_description_ru": "Угловатая головка молотка и диагональная рукоять.",
+      "elements_ru": [
+        "Угловатая головка молотка и диагональная рукоять.",
+        "Цвет orange (#e6a165) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Строительство или изготовление",
+      "context_ru": "Режим строительства",
+      "case_ids": [
+        "rust",
+        "valheim"
+      ],
+      "source_ids": [
+        "rust-ui",
+        "valheim-food"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Инструмент, доступность рецепта и пространственный запрет — три разных признака.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "temperature",
+      "name_ru": "Термометр",
+      "asset": "assets/symbols/temperature.svg",
+      "shape": "heat",
+      "color": "orange",
+      "hex": "#e6a165",
+      "image_description_ru": "Узкая трубка термометра с круглым резервуаром.",
+      "elements_ru": [
+        "Узкая трубка термометра с круглым резервуаром.",
+        "Цвет orange (#e6a165) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Температурное состояние",
+      "context_ru": "Выживание",
+      "case_ids": [
+        "rust"
+      ],
+      "source_ids": [
+        "rust-ui"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Температура может иметь оптимум, поэтому больше не обязательно лучше.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "radiation",
+      "name_ru": "Радиация",
+      "asset": "assets/symbols/radiation.svg",
+      "shape": "radiation",
+      "color": "yellow",
+      "hex": "#e7cd61",
+      "image_description_ru": "Центральная точка и три расходящихся сектора.",
+      "elements_ru": [
+        "Центральная точка и три расходящихся сектора.",
+        "Цвет yellow (#e7cd61) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Тип угрозы",
+      "context_ru": "Опасная среда",
+      "case_ids": [
+        "rust",
+        "doom"
+      ],
+      "source_ids": [
+        "doom-code"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Зелёный эффект костюма в DOOM означает защиту, а не саму дозу угрозы.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "warning",
+      "name_ru": "Предупреждение",
+      "asset": "assets/symbols/warning.svg",
+      "shape": "alert",
+      "color": "orange",
+      "hex": "#e6a165",
+      "image_description_ru": "Треугольный контур с восклицательным знаком.",
+      "elements_ru": [
+        "Треугольный контур с восклицательным знаком.",
+        "Цвет orange (#e6a165) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Состояние требует внимания",
+      "context_ru": "Риск; недопустимое действие",
+      "case_ids": [
+        "rust",
+        "valorant"
+      ],
+      "source_ids": [
+        "rust-ui"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Срочность, тяжесть и доступность действия следует кодировать раздельно.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "notification",
+      "name_ru": "Бейдж уведомления",
+      "asset": "assets/symbols/notification.svg",
+      "shape": "badge",
+      "color": "red",
+      "hex": "#e25462",
+      "image_description_ru": "Прямоугольная иконка и круглый бейдж с цифрой 1 справа сверху.",
+      "elements_ru": [
+        "Прямоугольная иконка и круглый бейдж с цифрой 1 справа сверху.",
+        "Цвет red (#e25462) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Есть новое событие",
+      "context_ru": "Главный экран; меню",
+      "case_ids": [
+        "genshin",
+        "arknights"
+      ],
+      "source_ids": [
+        "arknights-stars"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Бейдж показывает наличие события; привлекательность и давление — гипотезы.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "mail",
+      "name_ru": "Конверт",
+      "asset": "assets/symbols/mail.svg",
+      "shape": "mail",
+      "color": "white",
+      "hex": "#e9edf2",
+      "image_description_ru": "Прямоугольный конверт с диагональными линиями клапана.",
+      "elements_ru": [
+        "Прямоугольный конверт с диагональными линиями клапана.",
+        "Цвет white (#e9edf2) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Сообщения и вложения",
+      "context_ru": "Получение наград",
+      "case_ids": [
+        "arknights"
+      ],
+      "source_ids": [
+        "arknights-stars"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Сообщение, право получить награду и факт получения — разные состояния.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "element-pyro",
+      "name_ru": "Огонь / Pyro",
+      "asset": "assets/symbols/element-pyro.svg",
+      "shape": "fire",
+      "color": "red",
+      "hex": "#e25462",
+      "image_description_ru": "Асимметричный язык пламени с несколькими вершинами.",
+      "elements_ru": [
+        "Асимметричный язык пламени с несколькими вершинами.",
+        "Цвет red (#e25462) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Условная схема элемента огня",
+      "context_ru": "Элементальная система",
+      "case_ids": [
+        "genshin"
+      ],
+      "source_ids": [
+        "genshin-elements"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Аналитический силуэт, не игровой логотип элемента.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "element-hydro",
+      "name_ru": "Вода / Hydro",
+      "asset": "assets/symbols/element-hydro.svg",
+      "shape": "drop",
+      "color": "blue",
+      "hex": "#4b99ee",
+      "image_description_ru": "Каплевидный контур с острым верхом.",
+      "elements_ru": [
+        "Каплевидный контур с острым верхом.",
+        "Цвет blue (#4b99ee) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Условная схема элемента воды",
+      "context_ru": "Элементальная система",
+      "case_ids": [
+        "genshin"
+      ],
+      "source_ids": [
+        "genshin-elements"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Одна капля связывается с разными значениями в разных играх.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "element-electro",
+      "name_ru": "Электричество / Electro",
+      "asset": "assets/symbols/element-electro.svg",
+      "shape": "bolt",
+      "color": "purple",
+      "hex": "#ba8be8",
+      "image_description_ru": "Ломаный силуэт молнии.",
+      "elements_ru": [
+        "Ломаный силуэт молнии.",
+        "Цвет purple (#ba8be8) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Условная схема электрического элемента",
+      "context_ru": "Элементальная система",
+      "case_ids": [
+        "genshin"
+      ],
+      "source_ids": [
+        "genshin-elements"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Цвет относится к типу взаимодействия, а не к редкости.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "element-cryo",
+      "name_ru": "Лёд / Cryo",
+      "asset": "assets/symbols/element-cryo.svg",
+      "shape": "snow",
+      "color": "cyan",
+      "hex": "#78d7e1",
+      "image_description_ru": "Шесть лучей снежинки с боковыми ответвлениями.",
+      "elements_ru": [
+        "Шесть лучей снежинки с боковыми ответвлениями.",
+        "Цвет cyan (#78d7e1) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Условная схема льда",
+      "context_ru": "Элементальная система",
+      "case_ids": [
+        "genshin"
+      ],
+      "source_ids": [
+        "genshin-elements"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Многолучевой силуэт даёт второй канал различения помимо цвета.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "element-dendro",
+      "name_ru": "Растение / Dendro",
+      "asset": "assets/symbols/element-dendro.svg",
+      "shape": "leaf",
+      "color": "green",
+      "hex": "#69ba78",
+      "image_description_ru": "Лист с центральной жилкой и двумя ответвлениями.",
+      "elements_ru": [
+        "Лист с центральной жилкой и двумя ответвлениями.",
+        "Цвет green (#69ba78) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Условная схема растительного элемента",
+      "context_ru": "Элементальная система",
+      "case_ids": [
+        "genshin"
+      ],
+      "source_ids": [
+        "genshin-elements"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Тип элемента не равен благоприятности эффекта.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "element-anemo",
+      "name_ru": "Ветер / Anemo",
+      "asset": "assets/symbols/element-anemo.svg",
+      "shape": "wind",
+      "color": "teal",
+      "hex": "#63c8b5",
+      "image_description_ru": "Три горизонтальные струи с завитками.",
+      "elements_ru": [
+        "Три горизонтальные струи с завитками.",
+        "Цвет teal (#63c8b5) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Условная схема ветра",
+      "context_ru": "Элементальная система",
+      "case_ids": [
+        "genshin"
+      ],
+      "source_ids": [
+        "genshin-elements"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Движение линий может обозначать процесс; это интерпретация формы.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "element-geo",
+      "name_ru": "Камень / Geo",
+      "asset": "assets/symbols/element-geo.svg",
+      "shape": "rock",
+      "color": "gold",
+      "hex": "#e2bb63",
+      "image_description_ru": "Многоугольный камень с линиями граней.",
+      "elements_ru": [
+        "Многоугольный камень с линиями граней.",
+        "Цвет gold (#e2bb63) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Условная схема геоэлемента",
+      "context_ru": "Элементальная система",
+      "case_ids": [
+        "genshin"
+      ],
+      "source_ids": [
+        "genshin-elements"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Золотой здесь не должен читаться автоматически как стоимость.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "partial-fill",
+      "name_ru": "Частичное заполнение",
+      "asset": "assets/symbols/partial-fill.svg",
+      "shape": "split",
+      "color": "red",
+      "hex": "#e25462",
+      "image_description_ru": "Две разнесённые половины круга: заполненная слева и контурная справа.",
+      "elements_ru": [
+        "Две разнесённые половины круга: заполненная слева и контурная справа.",
+        "Цвет red (#e25462) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Часть единицы или составного знака",
+      "context_ru": "Дробный ресурс",
+      "case_ids": [
+        "minecraft"
+      ],
+      "source_ids": [
+        "minecraft-controls"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Разделение формы — отдельная операция VI; точная игровая форма не воспроизводится.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "range",
+      "name_ru": "Сектор действия",
+      "asset": "assets/symbols/range.svg",
+      "shape": "range",
+      "color": "blue",
+      "hex": "#4b99ee",
+      "image_description_ru": "Полупрозрачный сектор с точкой в вершине.",
+      "elements_ru": [
+        "Полупрозрачный сектор с точкой в вершине.",
+        "Цвет blue (#4b99ee) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Пространственная область эффекта",
+      "context_ru": "Наведение; размещение",
+      "case_ids": [
+        "arknights",
+        "lol"
+      ],
+      "source_ids": [
+        "lol-guide",
+        "arknights-site"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "У знака есть область действия; локальная иконка не передаёт её размер.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    },
+    {
+      "id": "skill-points",
+      "name_ru": "Очки навыков",
+      "asset": "assets/symbols/skill-points.svg",
+      "shape": "skillpoints",
+      "color": "yellow",
+      "hex": "#e7cd61",
+      "image_description_ru": "Три ромбовидные единицы над общей линией.",
+      "elements_ru": [
+        "Три ромбовидные единицы над общей линией.",
+        "Цвет yellow (#e7cd61) выбран для исследовательского примера; это не измерение игрового пикселя."
+      ],
+      "meaning_ru": "Условный общий ресурс действий",
+      "context_ru": "Пошаговый бой",
+      "case_ids": [
+        "hsr"
+      ],
+      "source_ids": [
+        "hsr-combat"
+      ],
+      "evidence_status": "vi-interpretation",
+      "evidence_scope_ru": "SVG и обобщение созданы для исследования. Источники подтверждают только отдельные факты в cases/; наличие ссылки не подтверждает точную форму, цвет или все указанные случаи.",
+      "vi_interpretation_ru": "Нужно отличать командный запас от индивидуальной энергии; конкретные правила требуют отдельного источника.",
+      "states_ru": [
+        "базовое представление",
+        "состояния конкретного игрового экземпляра фиксируются отдельно"
+      ],
+      "rights": "CC-BY-4.0; original analytical schematic; AI-assisted",
+      "creator": "VI Visual Interaction research / Codex-assisted geometric drawing"
+    }
+  ]
+}

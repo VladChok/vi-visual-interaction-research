@@ -1,0 +1,85 @@
+{
+  "schema_version": "1.0",
+  "transformations": [
+    {
+      "id": "fill",
+      "name_ru": "Заполнение",
+      "input_symbols": [
+        "health-orb",
+        "mana-orb",
+        "resource-bar"
+      ],
+      "operation_ru": "Изменить заполненную долю при сохранении контура.",
+      "interpretation_ru": "Изменение величины ресурса.",
+      "status": "vi-interpretation"
+    },
+    {
+      "id": "split",
+      "name_ru": "Разделение",
+      "input_symbols": [
+        "health-heart",
+        "partial-fill"
+      ],
+      "operation_ru": "Разделить знак на сегменты; хранить долю отдельно от количества знаков.",
+      "interpretation_ru": "Часть единицы или многокомпонентный ресурс.",
+      "status": "vi-interpretation"
+    },
+    {
+      "id": "overlay",
+      "name_ru": "Наложение",
+      "input_symbols": [
+        "cooldown",
+        "timer",
+        "active-slot"
+      ],
+      "operation_ru": "Добавить маску и число поверх базовой пиктограммы.",
+      "interpretation_ru": "Та же способность временно недоступна.",
+      "status": "vi-interpretation"
+    },
+    {
+      "id": "badge",
+      "name_ru": "Бейдж",
+      "input_symbols": [
+        "notification",
+        "mail"
+      ],
+      "operation_ru": "Присоединить малый маркер к существующему знаку.",
+      "interpretation_ru": "У объекта появилось новое состояние; смысл самого события задаётся отдельно.",
+      "status": "vi-interpretation"
+    },
+    {
+      "id": "recolor",
+      "name_ru": "Перекодирование цветом",
+      "input_symbols": [
+        "rarity-frame",
+        "rarity-star"
+      ],
+      "operation_ru": "Сохранить объект и изменить цветовую категорию.",
+      "interpretation_ru": "Редкость, тип, принадлежность или статус — не смешивать без контекста.",
+      "status": "vi-interpretation"
+    },
+    {
+      "id": "relocate",
+      "name_ru": "Перемещение между зонами",
+      "input_symbols": [
+        "party",
+        "board-cell"
+      ],
+      "operation_ru": "Перенести карточку из предложения в резерв и затем в поле.",
+      "interpretation_ru": "Изменяется отношение объекта к действию, даже если силуэт тот же.",
+      "status": "vi-interpretation"
+    },
+    {
+      "id": "combine",
+      "name_ru": "Сборка",
+      "input_symbols": [
+        "potion",
+        "currency",
+        "rarity-frame"
+      ],
+      "operation_ru": "Соединить предмет, цену, категорию и количество.",
+      "interpretation_ru": "Единая карточка решения; необходимо проверить перегрузку.",
+      "status": "vi-interpretation"
+    }
+  ]
+}

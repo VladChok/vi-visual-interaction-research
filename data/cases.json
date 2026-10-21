@@ -1,0 +1,1230 @@
+{
+  "schema_version": "1.0",
+  "cases": [
+    {
+      "id": "doom",
+      "title": "DOOM",
+      "genre": "FPS",
+      "period": "1993 game / linuxdoom-1.10 source release 1997",
+      "platform": "PC; классическая панель; не современный порт",
+      "fact_claims": [
+        {
+          "text_ru": "Код статусной панели содержит лицо, числовые показатели и позиции виджетов. Красные палитры используются для урона/berserk; зелёная — для radiation suit.",
+          "source_ids": [
+            "doom-code"
+          ],
+          "status": "source-confirmed",
+          "id": "doom-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "doom-code",
+              "locator": "ST_* position constants; palette constants; status bar and face handling"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Слева внизу боеприпасы и здоровье; лицо около середины; далее броня, ключи и запасы боеприпасов. Это сокращённая схема, не трассировка.",
+        "В базовом историческом HUD DOOM не следует дорисовывать современный постоянный прицел."
+      ],
+      "vi_interpretation_ru": "Лицо связывает абстрактное число и образ тела. Проверять отдельно распознавание состояния и направление угрозы.",
+      "regions": [
+        {
+          "label_ru": "Патроны / жизнь",
+          "x": 0.02,
+          "y": 0.84,
+          "w": 0.29,
+          "h": 0.13,
+          "symbol_ids": [
+            "ammo",
+            "health-heart"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Лицо",
+          "x": 0.43,
+          "y": 0.84,
+          "w": 0.12,
+          "h": 0.13,
+          "symbol_ids": [
+            "avatar-state"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Броня / ключи / запасы",
+          "x": 0.57,
+          "y": 0.84,
+          "w": 0.41,
+          "h": 0.13,
+          "symbol_ids": [
+            "armor",
+            "access-key"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "doom-code",
+        "doom-media"
+      ],
+      "limitations_ru": "Нет собственного скриншота оригинального build; возрастной экран витрины не пройден.",
+      "layout_asset": "assets/layouts/doom.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "diablo2",
+      "title": "Diablo II / Lord of Destruction",
+      "genre": "ARPG",
+      "period": "2000; отдельные функции LoD",
+      "platform": "PC; mouse + keyboard; не D2 Resurrected",
+      "fact_claims": [
+        {
+          "text_ru": "Две кнопки действий связаны с левой и правой кнопками мыши. Stamina ограничивает бег. Automap накладывается на игровое поле без паузы.",
+          "source_ids": [
+            "d2-controls"
+          ],
+          "status": "source-confirmed",
+          "id": "diablo2-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "d2-controls",
+              "locator": "Left and Right Action Icons; Using Ctrl / Running; Automap Overlay; Automap Options"
+            }
+          ]
+        },
+        {
+          "text_ru": "Пояс показывает четыре слота; расширение даёт дополнительные ряды; быстрый выбор — клавиши 1–4.",
+          "source_ids": [
+            "d2-basics"
+          ],
+          "status": "source-confirmed",
+          "id": "diablo2-fact-2",
+          "evidence_locators": [
+            {
+              "source_id": "d2-basics",
+              "locator": "Belts / belt slots and 1–4 hotkeys"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Две сферы по краям нижней панели; пояс и действия между ними; карта может накладываться на мир.",
+        "Для LoD существует уменьшенная карта в верхнем углу с переключением стороны."
+      ],
+      "vi_interpretation_ru": "Парные сосуды можно читать как разные пределы действия; пояс связывает пространственный слот и клавишу.",
+      "regions": [
+        {
+          "label_ru": "Жизнь",
+          "x": 0.02,
+          "y": 0.78,
+          "w": 0.14,
+          "h": 0.2,
+          "symbol_ids": [
+            "health-orb"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Пояс / действия",
+          "x": 0.18,
+          "y": 0.85,
+          "w": 0.64,
+          "h": 0.13,
+          "symbol_ids": [
+            "potion",
+            "active-slot",
+            "attack"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Мана",
+          "x": 0.84,
+          "y": 0.78,
+          "w": 0.14,
+          "h": 0.2,
+          "symbol_ids": [
+            "mana-orb"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "d2-controls",
+        "d2-basics",
+        "d2-stats",
+        "d2-items",
+        "d2-history"
+      ],
+      "limitations_ru": "Геометрия и оттенки сфер требуют снимка конкретной версии; тексты источника подтверждают функции.",
+      "layout_asset": "assets/layouts/diablo2.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "wow-classic",
+      "title": "World of Warcraft: исторический MMORPG HUD",
+      "genre": "MMORPG",
+      "period": "2004; исторический объект исследования",
+      "platform": "PC; исходный HUD без addons; не нынешний Classic",
+      "fact_claims": [
+        {
+          "text_ru": "Официальная публикация датирует шестилетие WoW 23 ноября 2010 года, что даёт 2004 год запуска.",
+          "source_ids": [
+            "wow-history"
+          ],
+          "status": "source-confirmed",
+          "id": "wow-classic-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "wow-history",
+              "locator": "Opening statement: turns six on November 23rd, 2010"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Рабочая реконструкция: персонаж/цель слева сверху; миникарта справа сверху; действия снизу; задания справа.",
+        "Знаки ! и ? и точные цвета заданий пока требуют руководства или снимка конкретного build."
+      ],
+      "vi_interpretation_ru": "MMORPG распределяет внимание между собой, целью, группой и миром. Это несколько параллельных контекстов чтения.",
+      "regions": [
+        {
+          "label_ru": "Персонаж / цель",
+          "x": 0.02,
+          "y": 0.03,
+          "w": 0.4,
+          "h": 0.15,
+          "symbol_ids": [
+            "resource-bar",
+            "avatar-state"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Миникарта",
+          "x": 0.81,
+          "y": 0.03,
+          "w": 0.17,
+          "h": 0.21,
+          "symbol_ids": [
+            "minimap"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Задания",
+          "x": 0.78,
+          "y": 0.3,
+          "w": 0.2,
+          "h": 0.36,
+          "symbol_ids": [
+            "quest-available",
+            "quest-return"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Действия",
+          "x": 0.15,
+          "y": 0.85,
+          "w": 0.67,
+          "h": 0.13,
+          "symbol_ids": [
+            "cooldown",
+            "inventory"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "wow-history",
+        "wow-edit"
+      ],
+      "limitations_ru": "Историческая раскладка ещё не source-confirmed; современный Edit Mode её не доказывает.",
+      "layout_asset": "assets/layouts/wow-classic.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "wow-retail",
+      "title": "World of Warcraft: Edit Mode",
+      "genre": "MMORPG",
+      "period": "2022 UI redesign",
+      "platform": "PC; Dragonflight-era documentation",
+      "fact_claims": [
+        {
+          "text_ru": "Blizzard описывает Edit Mode: перемещение многих компонентов, настройку, сохранение и обмен раскладками; также объединённую сумку.",
+          "source_ids": [
+            "wow-edit"
+          ],
+          "status": "source-confirmed",
+          "id": "wow-retail-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "wow-edit",
+              "locator": "Make It Your Own; Combined Backpack (search excerpt only)"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Схема показывает возможную компоновку; у Edit Mode нет единственного обязательного положения всех блоков."
+      ],
+      "vi_interpretation_ru": "Позиция входит в состояние интерфейса пользователя. В базе необходимы preset, масштаб, addons и способ ввода.",
+      "regions": [
+        {
+          "label_ru": "Рамки персонажа",
+          "x": 0.25,
+          "y": 0.55,
+          "w": 0.2,
+          "h": 0.12,
+          "symbol_ids": [
+            "resource-bar"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Рамка цели",
+          "x": 0.55,
+          "y": 0.55,
+          "w": 0.2,
+          "h": 0.12,
+          "symbol_ids": [
+            "resource-bar"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Действия",
+          "x": 0.25,
+          "y": 0.8,
+          "w": 0.5,
+          "h": 0.17,
+          "symbol_ids": [
+            "cooldown",
+            "inventory"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Миникарта",
+          "x": 0.8,
+          "y": 0.03,
+          "w": 0.17,
+          "h": 0.2,
+          "symbol_ids": [
+            "minimap"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "wow-edit"
+      ],
+      "limitations_ru": "Полная страница вернула 403; подтверждение ограничено поисковым извлечением. Координаты — пример.",
+      "layout_asset": "assets/layouts/wow-retail.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "starcraft",
+      "title": "StarCraft: командная панель",
+      "genre": "RTS",
+      "period": "Classic StarCraft; историческая документация",
+      "platform": "PC; mouse + keyboard",
+      "fact_claims": [
+        {
+          "text_ru": "Move перемещает юнит без ответной атаки; Attack-Move вступает в бой по пути. Команды имеют разные последствия.",
+          "source_ids": [
+            "sc-commands"
+          ],
+          "status": "source-confirmed",
+          "id": "starcraft-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "sc-commands",
+              "locator": "Move; Attack and Attack-Move"
+            }
+          ]
+        },
+        {
+          "text_ru": "Подсказка выделяет жёлтым горячую клавишу. Ctrl+0–9 назначает группы. Waypoints задаются и через миникарту.",
+          "source_ids": [
+            "sc-hotkeys"
+          ],
+          "status": "source-confirmed",
+          "id": "starcraft-fact-2",
+          "evidence_locators": [
+            {
+              "source_id": "sc-hotkeys",
+              "locator": "Hot Keys; Control Groups; Setting Waypoints"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Рабочая схема: миникарта внизу слева, выбранные юниты по центру снизу, команды справа снизу."
+      ],
+      "vi_interpretation_ru": "Командный знак задаёт поведение при встрече с препятствием, а не только конечную точку. Контекст выбранного юнита меняет доступность.",
+      "regions": [
+        {
+          "label_ru": "Миникарта",
+          "x": 0.02,
+          "y": 0.73,
+          "w": 0.2,
+          "h": 0.25,
+          "symbol_ids": [
+            "minimap"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Выбор юнитов",
+          "x": 0.24,
+          "y": 0.75,
+          "w": 0.44,
+          "h": 0.23,
+          "symbol_ids": [
+            "party"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Команды",
+          "x": 0.72,
+          "y": 0.73,
+          "w": 0.26,
+          "h": 0.25,
+          "symbol_ids": [
+            "move",
+            "attack",
+            "stop",
+            "rally"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "sc-commands",
+        "sc-hotkeys"
+      ],
+      "limitations_ru": "Точная раскладка требует снимка; различие Move/Attack-Move подтверждено руководством.",
+      "layout_asset": "assets/layouts/starcraft.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "lol",
+      "title": "League of Legends",
+      "genre": "MOBA",
+      "period": "Современное руководство; build не зафиксирован",
+      "platform": "PC; Summoner’s Rift",
+      "fact_claims": [
+        {
+          "text_ru": "Руководство описывает активные способности на QWER, заклинания на DF, получение опыта и покупку предметов за золото.",
+          "source_ids": [
+            "lol-guide"
+          ],
+          "status": "source-confirmed",
+          "id": "lol-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "lol-guide",
+              "locator": "Power Up Your Champ; Unlock Your Abilities"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Рабочая схема: умения снизу по центру, миникарта справа снизу, информация о матче сверху."
+      ],
+      "vi_interpretation_ru": "Панель действий связывает клавишу, доступность, цену ресурса и выбор цели. Нужен анализ всей группы, а не отдельной картинки.",
+      "regions": [
+        {
+          "label_ru": "Матч / счёт",
+          "x": 0.67,
+          "y": 0.02,
+          "w": 0.31,
+          "h": 0.07,
+          "symbol_ids": [
+            "timer"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Умения / ресурсы",
+          "x": 0.26,
+          "y": 0.81,
+          "w": 0.46,
+          "h": 0.17,
+          "symbol_ids": [
+            "cooldown",
+            "resource-bar",
+            "currency"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Миникарта",
+          "x": 0.78,
+          "y": 0.7,
+          "w": 0.2,
+          "h": 0.28,
+          "symbol_ids": [
+            "minimap",
+            "ping"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "lol-guide"
+      ],
+      "limitations_ru": "Координаты, цвета команд и cooldown-overlay — кандидаты для визуальной проверки.",
+      "layout_asset": "assets/layouts/lol.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "valorant",
+      "title": "VALORANT",
+      "genre": "FPS",
+      "period": "Руководство 2024-08-02",
+      "platform": "PC; штатный HUD; пользовательский прицел",
+      "fact_claims": [
+        {
+          "text_ru": "Раунды имеют фазу покупки оружия и умений за кредиты; руководство рекомендует пинги как способ коммуникации.",
+          "source_ids": [
+            "valorant-guide"
+          ],
+          "status": "source-confirmed",
+          "id": "valorant-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "valorant-guide",
+              "locator": "Rounds & Economy; Communication"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Рабочая схема: прицел в центре, миникарта слева сверху, состояние и умения снизу, команда и время сверху."
+      ],
+      "vi_interpretation_ru": "Центральное наведение и периферические ресурсы работают на разных временных масштабах; проверить цену переключения внимания.",
+      "regions": [
+        {
+          "label_ru": "Миникарта",
+          "x": 0.02,
+          "y": 0.03,
+          "w": 0.19,
+          "h": 0.25,
+          "symbol_ids": [
+            "minimap"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Команды / раунд",
+          "x": 0.28,
+          "y": 0.02,
+          "w": 0.44,
+          "h": 0.1,
+          "symbol_ids": [
+            "party",
+            "timer"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Наведение",
+          "x": 0.46,
+          "y": 0.43,
+          "w": 0.08,
+          "h": 0.12,
+          "symbol_ids": [
+            "crosshair"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Жизнь / умения / патроны",
+          "x": 0.2,
+          "y": 0.85,
+          "w": 0.6,
+          "h": 0.13,
+          "symbol_ids": [
+            "health-heart",
+            "cooldown",
+            "ammo"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "valorant-guide"
+      ],
+      "limitations_ru": "Иконки и координаты не измерены; пользовательская настройка прицела должна фиксироваться отдельно.",
+      "layout_asset": "assets/layouts/valorant.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "tft-desktop",
+      "title": "Teamfight Tactics: PC",
+      "genre": "autobattler",
+      "period": "Patch 13.5, 2023; сравнительный случай",
+      "platform": "PC; фаза подготовки",
+      "fact_claims": [
+        {
+          "text_ru": "В patch 13.5 Riot переносит Team Planner с мобильной версии на PC.",
+          "source_ids": [
+            "tft-planner"
+          ],
+          "status": "source-confirmed",
+          "id": "tft-desktop-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "tft-planner",
+              "locator": "User Interface / Team Planner"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Рабочая схема: поле в центре, резерв перед нижним магазином; список игроков сбоку."
+      ],
+      "vi_interpretation_ru": "Магазин, резерв и поле — три состояния одной сущности. Перетаскивание меняет её роль, не обязательно изображение.",
+      "regions": [
+        {
+          "label_ru": "Поле",
+          "x": 0.22,
+          "y": 0.17,
+          "w": 0.56,
+          "h": 0.48,
+          "symbol_ids": [
+            "board-cell",
+            "party"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Резерв",
+          "x": 0.22,
+          "y": 0.69,
+          "w": 0.56,
+          "h": 0.09,
+          "symbol_ids": [
+            "party"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Магазин / экономика",
+          "x": 0.12,
+          "y": 0.81,
+          "w": 0.76,
+          "h": 0.17,
+          "symbol_ids": [
+            "currency",
+            "reroll",
+            "rarity-star"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Игроки",
+          "x": 0.87,
+          "y": 0.16,
+          "w": 0.11,
+          "h": 0.53,
+          "symbol_ids": [
+            "resource-bar"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "tft-planner",
+        "tft-mobile"
+      ],
+      "limitations_ru": "Десктопные размеры/позиции и правила текущего набора требуют фиксации.",
+      "layout_asset": "assets/layouts/tft-desktop.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "tft-mobile",
+      "title": "Teamfight Tactics: Mobile beta",
+      "genre": "mobile / autobattler",
+      "period": "2020-02-06",
+      "platform": "Телефон; touch; историческая beta",
+      "fact_claims": [
+        {
+          "text_ru": "Riot описывает отдельный инвентарь предметов. Магазин открывается кнопкой и в начале раунда; появляется сверху, чтобы оставалось место для расстановки.",
+          "source_ids": [
+            "tft-mobile"
+          ],
+          "status": "source-confirmed",
+          "id": "tft-mobile-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "tft-mobile",
+              "locator": "In-game items and Champion Shop"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Положение магазина сверху подтверждено текстом; размеры блоков ниже — исследовательские.",
+        "Нельзя переносить нижний PC-магазин на мобильную версию 2020 без проверки."
+      ],
+      "vi_interpretation_ru": "Перенос на касание меняет видимость панелей. Значение символа сохраняется, но путь до действия и момент его показа меняются.",
+      "regions": [
+        {
+          "label_ru": "Раскрытый магазин",
+          "x": 0.16,
+          "y": 0.05,
+          "w": 0.68,
+          "h": 0.22,
+          "symbol_ids": [
+            "currency",
+            "reroll"
+          ],
+          "position_status": "source-confirmed"
+        },
+        {
+          "label_ru": "Поле / резерв",
+          "x": 0.18,
+          "y": 0.33,
+          "w": 0.64,
+          "h": 0.46,
+          "symbol_ids": [
+            "board-cell",
+            "party"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Предметы",
+          "x": 0.02,
+          "y": 0.34,
+          "w": 0.13,
+          "h": 0.42,
+          "symbol_ids": [
+            "inventory-grid"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "tft-mobile"
+      ],
+      "limitations_ru": "Подтверждено «сверху», а не численные координаты. Это beta 2020, не утверждение о версии 2026.",
+      "layout_asset": "assets/layouts/tft-mobile.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "minecraft",
+      "title": "Minecraft: hotbar",
+      "genre": "survival",
+      "period": "Java / Bedrock controls; Education reference",
+      "platform": "PC; конкретный HUD зависит от edition",
+      "fact_claims": [
+        {
+          "text_ru": "Учебный материал Minecraft Education описывает hotbar как девять квадратов внизу; колесо мыши меняет выбранный предмет.",
+          "source_ids": [
+            "minecraft-education"
+          ],
+          "status": "source-confirmed",
+          "id": "minecraft-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "minecraft-education",
+              "locator": "Teacher Preparation & Notes (search excerpt; PDF page not verified)"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Внизу горизонтальная последовательность девяти слотов; рамка отличает выбранный.",
+        "Health, hunger и oxygen зависят от режима; творческий и survival нельзя объединять в один снимок."
+      ],
+      "vi_interpretation_ru": "Пользователь выделил удобство прокрутки нижней панели. Гипотеза VI: стабильные места поддерживают обучение выбору.",
+      "regions": [
+        {
+          "label_ru": "Показатели состояния",
+          "x": 0.27,
+          "y": 0.79,
+          "w": 0.46,
+          "h": 0.07,
+          "symbol_ids": [
+            "health-heart",
+            "food",
+            "oxygen"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Девять слотов",
+          "x": 0.25,
+          "y": 0.88,
+          "w": 0.5,
+          "h": 0.1,
+          "symbol_ids": [
+            "active-slot",
+            "inventory-grid"
+          ],
+          "position_status": "source-confirmed"
+        }
+      ],
+      "source_ids": [
+        "minecraft-controls",
+        "minecraft-education"
+      ],
+      "limitations_ru": "Положение снизу подтверждено для учебного примера; координаты и формы символов — схема.",
+      "layout_asset": "assets/layouts/minecraft.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "rust",
+      "title": "Rust: строительство и ресурсы",
+      "genre": "survival",
+      "period": "Seismic Shift, 2024-06-06",
+      "platform": "PC; режим строительства и Tech Tree",
+      "fact_claims": [
+        {
+          "text_ru": "Обновление вводит красный контур зон запрета строительства, который можно отключить. Вкладки переключения Tech Tree находятся слева сверху.",
+          "source_ids": [
+            "rust-ui"
+          ],
+          "status": "source-confirmed",
+          "id": "rust-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "rust-ui",
+              "locator": "Visual feedback for building blocked; Tech tree combining"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Схема совмещает карту исследования HUD: hotbar снизу, показатели справа снизу, пространственный контур в мире.",
+        "Tech Tree — отдельный экран; его вкладки не показаны поверх боя в реальном снимке."
+      ],
+      "vi_interpretation_ru": "Контур запрета задаёт отношение действия к месту. Важны режим, доступность и пользовательская настройка видимости.",
+      "regions": [
+        {
+          "label_ru": "Зона строительства",
+          "x": 0.28,
+          "y": 0.25,
+          "w": 0.43,
+          "h": 0.38,
+          "symbol_ids": [
+            "craft",
+            "warning"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Hotbar",
+          "x": 0.28,
+          "y": 0.86,
+          "w": 0.44,
+          "h": 0.12,
+          "symbol_ids": [
+            "active-slot"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Показатели",
+          "x": 0.82,
+          "y": 0.77,
+          "w": 0.16,
+          "h": 0.21,
+          "symbol_ids": [
+            "thirst",
+            "food",
+            "temperature",
+            "radiation"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "rust-ui"
+      ],
+      "limitations_ru": "Красный запрет подтверждён; точные формы survival-индикаторов остаются кандидатами.",
+      "layout_asset": "assets/layouts/rust.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "valheim",
+      "title": "Valheim: еда и возможности",
+      "genre": "survival",
+      "period": "FAQ; Hearth & Home context",
+      "platform": "PC; отдельный build HUD пока не зафиксирован",
+      "fact_claims": [
+        {
+          "text_ru": "По FAQ еда не обязательна для выживания, но от неё зависят общее здоровье и stamina.",
+          "source_ids": [
+            "valheim-food"
+          ],
+          "status": "source-confirmed",
+          "id": "valheim-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "valheim-food",
+              "locator": "Gameplay questions / Do you eat in Valheim?"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Рабочая схема: hotbar слева сверху, миникарта справа сверху, еда/жизнь слева снизу, stamina ближе к низу центра."
+      ],
+      "vi_interpretation_ru": "Еду полезно рассматривать как временную конфигурацию возможностей. Оценка пользователя «плохой интерфейс» — мнение, не измеренный результат.",
+      "regions": [
+        {
+          "label_ru": "Быстрые предметы",
+          "x": 0.02,
+          "y": 0.03,
+          "w": 0.44,
+          "h": 0.11,
+          "symbol_ids": [
+            "active-slot"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Миникарта",
+          "x": 0.81,
+          "y": 0.03,
+          "w": 0.17,
+          "h": 0.22,
+          "symbol_ids": [
+            "minimap"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Еда / здоровье",
+          "x": 0.02,
+          "y": 0.71,
+          "w": 0.19,
+          "h": 0.27,
+          "symbol_ids": [
+            "food",
+            "health-heart"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Stamina",
+          "x": 0.36,
+          "y": 0.83,
+          "w": 0.28,
+          "h": 0.08,
+          "symbol_ids": [
+            "stamina",
+            "resource-bar"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "valheim-food"
+      ],
+      "limitations_ru": "Позиции, число food-slots и точные fork-colors не подтверждены используемым FAQ; не считать их фактами этой версии.",
+      "layout_asset": "assets/layouts/valheim.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "genshin",
+      "title": "Genshin Impact",
+      "genre": "Chinese gacha / action RPG",
+      "period": "2020 developer article; 3.3 patch notes",
+      "platform": "PC / console / mobile: фиксировать отдельно",
+      "fact_claims": [
+        {
+          "text_ru": "Разработчик описывает семь элементов, отряд до четырёх персонажей и переключение в бою ради элементальных сочетаний.",
+          "source_ids": [
+            "genshin-elements"
+          ],
+          "status": "source-confirmed",
+          "id": "genshin-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "genshin-elements",
+              "locator": "Elemental 101; There’s no I in TEAM"
+            }
+          ]
+        },
+        {
+          "text_ru": "В 3.3 исправлялась иконка элементального эффекта над противником, появлявшаяся без соответствующего эффекта.",
+          "source_ids": [
+            "genshin-icon"
+          ],
+          "status": "source-confirmed",
+          "id": "genshin-fact-2",
+          "evidence_locators": [
+            {
+              "source_id": "genshin-icon",
+              "locator": "Bug fixes / elemental effect icon above opponents"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Рабочая PC-схема: миникарта слева сверху, отряд справа, умения справа снизу, здоровье снизу.",
+        "Панель touch и меню wish — отдельные экраны; их нельзя описать одной боевой раскладкой."
+      ],
+      "vi_interpretation_ru": "Элемент — тип взаимодействия, а не просто цвет. Для VI нужно хранить пары эффектов и реакцию; синий не всегда означает ману.",
+      "regions": [
+        {
+          "label_ru": "Миникарта",
+          "x": 0.02,
+          "y": 0.03,
+          "w": 0.17,
+          "h": 0.23,
+          "symbol_ids": [
+            "minimap"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Отряд",
+          "x": 0.83,
+          "y": 0.25,
+          "w": 0.15,
+          "h": 0.43,
+          "symbol_ids": [
+            "party"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Состояние",
+          "x": 0.34,
+          "y": 0.89,
+          "w": 0.32,
+          "h": 0.07,
+          "symbol_ids": [
+            "resource-bar"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Умения",
+          "x": 0.75,
+          "y": 0.79,
+          "w": 0.23,
+          "h": 0.19,
+          "symbol_ids": [
+            "cooldown",
+            "element-pyro",
+            "element-hydro"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "genshin-elements",
+        "genshin-icon"
+      ],
+      "limitations_ru": "Силуэты и HEX — оригинальные условные обозначения. Точные игровые символы и палитра требуют asset-level проверки.",
+      "layout_asset": "assets/layouts/genshin.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "hsr",
+      "title": "Honkai: Star Rail",
+      "genre": "Chinese gacha / turn-based RPG",
+      "period": "2023 PS5 launch material",
+      "platform": "PS5 reference; схема боя, не экран warp",
+      "fact_claims": [
+        {
+          "text_ru": "Разработчик различает Basic Attacks, Skills, Ultimates, автоматически действующие Talents и Paths персонажей.",
+          "source_ids": [
+            "hsr-combat"
+          ],
+          "status": "source-confirmed",
+          "id": "hsr-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "hsr-combat",
+              "locator": "Combat 101: Fundamentals of Combat"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Рабочая схема: последовательность действий слева, состояние врагов сверху, отряд снизу, выбор действия справа снизу."
+      ],
+      "vi_interpretation_ru": "Сосуществуют порядок ходов, общие очки действий и индивидуальные ресурсы. Нельзя объединять их в одну абстрактную энергию.",
+      "regions": [
+        {
+          "label_ru": "Очередь",
+          "x": 0.02,
+          "y": 0.17,
+          "w": 0.11,
+          "h": 0.53,
+          "symbol_ids": [
+            "turn-order"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Противники",
+          "x": 0.26,
+          "y": 0.06,
+          "w": 0.53,
+          "h": 0.14,
+          "symbol_ids": [
+            "resource-bar"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Отряд",
+          "x": 0.18,
+          "y": 0.78,
+          "w": 0.55,
+          "h": 0.2,
+          "symbol_ids": [
+            "party",
+            "armor"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Действия",
+          "x": 0.76,
+          "y": 0.73,
+          "w": 0.22,
+          "h": 0.25,
+          "symbol_ids": [
+            "skill-points",
+            "cooldown"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "hsr-combat"
+      ],
+      "limitations_ru": "Правила Skill Points, расположение очереди и связь цвета с типом урона ещё требуют прямой фиксации.",
+      "layout_asset": "assets/layouts/hsr.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    },
+    {
+      "id": "arknights",
+      "title": "Arknights",
+      "genre": "Chinese gacha / tower defense",
+      "period": "2024 Starter Headhunting update; combat candidate",
+      "platform": "Mobile; English/global; не Endfield",
+      "fact_claims": [
+        {
+          "text_ru": "Официальное обновление обозначает категории операторов пятью и шестью звёздами; описывает получение разрешений через почту.",
+          "source_ids": [
+            "arknights-stars"
+          ],
+          "status": "source-confirmed",
+          "id": "arknights-fact-1",
+          "evidence_locators": [
+            {
+              "source_id": "arknights-stars",
+              "locator": "03 New Operators; 04 Starter Headhunting; 05 Additional Rewards"
+            }
+          ]
+        }
+      ],
+      "layout_notes_ru": [
+        "Рабочая схема боя: таймер/скорость сверху, поле в центре, операторы снизу, стоимость размещения рядом с выбором.",
+        "Меню найма, редкость, skill rank и promotion — отдельные системы."
+      ],
+      "vi_interpretation_ru": "Карточка оператора объединяет роль, цену, доступность и способ размещения. Звёзды здесь не следует приравнивать к TFT-star-level.",
+      "regions": [
+        {
+          "label_ru": "Фаза / скорость",
+          "x": 0.56,
+          "y": 0.02,
+          "w": 0.42,
+          "h": 0.1,
+          "symbol_ids": [
+            "timer"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Поле / область действия",
+          "x": 0.14,
+          "y": 0.2,
+          "w": 0.72,
+          "h": 0.53,
+          "symbol_ids": [
+            "range",
+            "party"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Операторы",
+          "x": 0.13,
+          "y": 0.81,
+          "w": 0.73,
+          "h": 0.17,
+          "symbol_ids": [
+            "rarity-star",
+            "party"
+          ],
+          "position_status": "vi-interpretation"
+        },
+        {
+          "label_ru": "Ресурс",
+          "x": 0.87,
+          "y": 0.79,
+          "w": 0.11,
+          "h": 0.19,
+          "symbol_ids": [
+            "currency"
+          ],
+          "position_status": "vi-interpretation"
+        }
+      ],
+      "source_ids": [
+        "arknights-stars",
+        "arknights-site"
+      ],
+      "limitations_ru": "Точная боевая раскладка и DP-иконка не подтверждены новостью о найме; это явно помеченный кандидат.",
+      "layout_asset": "assets/layouts/arknights.svg",
+      "layout_status": "analytical-schematic",
+      "coordinate_system": "normalized 0..1 from top-left; all numeric rectangles illustrative, not measured",
+      "version_exact": null
+    }
+  ]
+}

@@ -1,0 +1,715 @@
+{
+  "schema_version": "1.0",
+  "assets": [
+    {
+      "id": "health-heart",
+      "path": "assets/symbols/health-heart.svg",
+      "kind": "original-symbol",
+      "description_ru": "Две округлые верхние доли сходятся в нижнее острие.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "7253c8b580f436c7d5d96b1cbfd8051aa2c4cb97dcfcc6f315e2224a3e91c0ce"
+    },
+    {
+      "id": "health-orb",
+      "path": "assets/symbols/health-orb.svg",
+      "kind": "original-symbol",
+      "description_ru": "Круг с горизонтальной линией уровня и коротким бликом.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "c24f6c34ebd565d49e7b374db84efdf10e258323e26120b0104a97506d8252d9"
+    },
+    {
+      "id": "mana-orb",
+      "path": "assets/symbols/mana-orb.svg",
+      "kind": "original-symbol",
+      "description_ru": "Круг с горизонтальной линией уровня и коротким бликом.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "ef5a0c9ecb18e305002de86686077e80e4de76fe35a9bff9d333e3f762fd75d9"
+    },
+    {
+      "id": "resource-bar",
+      "path": "assets/symbols/resource-bar.svg",
+      "kind": "original-symbol",
+      "description_ru": "Горизонтальный контур содержит частично заполненную полосу.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "c8f5469fbde52888a15f6526e240e05b8689b1ee1f89f1e108a21c8968f58942"
+    },
+    {
+      "id": "armor",
+      "path": "assets/symbols/armor.svg",
+      "kind": "original-symbol",
+      "description_ru": "Замкнутый щит с заострением снизу и центральной линией.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "6b5eb3717ae023243bf61822d183edec13b8148c52b671eadf71e9ebca404a68"
+    },
+    {
+      "id": "stamina",
+      "path": "assets/symbols/stamina.svg",
+      "kind": "original-symbol",
+      "description_ru": "Ломаный силуэт молнии.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "1eac11967e288f3d8918b4ec5e24a5bb81d174e83c2e481b4df5d1505d4408d1"
+    },
+    {
+      "id": "thirst",
+      "path": "assets/symbols/thirst.svg",
+      "kind": "original-symbol",
+      "description_ru": "Каплевидный контур с острым верхом.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "f8047bcaf696d57c8a0831eb83ed6ca5e18c354dae422f115db1fd51e567cbb3"
+    },
+    {
+      "id": "food",
+      "path": "assets/symbols/food.svg",
+      "kind": "original-symbol",
+      "description_ru": "Овальная порция на диагональной косточке.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "6eb29f33bf213c98dde318186f63d3055da3d74b12f63aefcc6bdf4c8c037081"
+    },
+    {
+      "id": "oxygen",
+      "path": "assets/symbols/oxygen.svg",
+      "kind": "original-symbol",
+      "description_ru": "Три окружности разных размеров.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "41dfdeed55c2fc37ee1be3571af665bd4534c392cc3223b075333e951116d3c9"
+    },
+    {
+      "id": "ammo",
+      "path": "assets/symbols/ammo.svg",
+      "kind": "original-symbol",
+      "description_ru": "Два вертикальных патрона с острыми верхушками.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "0e5fb8e361600f12b8df0ba6a160c6b269abcf4e75f28d19f6fdc0cda8dd45db"
+    },
+    {
+      "id": "avatar-state",
+      "path": "assets/symbols/avatar-state.svg",
+      "kind": "original-symbol",
+      "description_ru": "Округлая голова, две короткие линии глаз и линия рта.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "be812f6f0452c66cda6985d1ec186ef2972e5e1ca18276dd9768a27019ee122a"
+    },
+    {
+      "id": "access-key",
+      "path": "assets/symbols/access-key.svg",
+      "kind": "original-symbol",
+      "description_ru": "Кольцо с диагональным стержнем и двумя зубцами.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "36915fa99ead471b12956d5eec57e713562aa36affa01829368920a944631cd1"
+    },
+    {
+      "id": "death",
+      "path": "assets/symbols/death.svg",
+      "kind": "original-symbol",
+      "description_ru": "Череп с двумя тёмными глазницами и зубцами снизу.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "8312a2d2c368d206dadcd94ca637bbceaa8fee89cbfd94f56f99e86297b2e36c"
+    },
+    {
+      "id": "attack",
+      "path": "assets/symbols/attack.svg",
+      "kind": "original-symbol",
+      "description_ru": "Диагональный клинок, рукоять и поперечная гарда.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "6d667233d368d16cdd8d547bc5fe04da201843702958bde8c93fc299d6592f42"
+    },
+    {
+      "id": "crosshair",
+      "path": "assets/symbols/crosshair.svg",
+      "kind": "original-symbol",
+      "description_ru": "Круг и четыре луча прицельного перекрестия.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "b36f694b1dad7fccf8f5b0e9494e66bc63cb63b901adb016fe1c8b3d290ed09b"
+    },
+    {
+      "id": "move",
+      "path": "assets/symbols/move.svg",
+      "kind": "original-symbol",
+      "description_ru": "Горизонтальная стрелка направлена вправо.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "027ef4790e3a349bb548a555f1ce2bd5687ee281568444cb5f85ad979b281171"
+    },
+    {
+      "id": "stop",
+      "path": "assets/symbols/stop.svg",
+      "kind": "original-symbol",
+      "description_ru": "Заполненный квадрат со слегка округлёнными углами.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "1cb9d1ca3595d3fd017387cbc6ecf28b69783e6bf59725f33710e4b1698f2e55"
+    },
+    {
+      "id": "rally",
+      "path": "assets/symbols/rally.svg",
+      "kind": "original-symbol",
+      "description_ru": "Вертикальное древко и полотнище с вырезом справа.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "543baa2335156b9460633babd3f001528230a4739c8296891b58dbcb5ec197aa"
+    },
+    {
+      "id": "minimap",
+      "path": "assets/symbols/minimap.svg",
+      "kind": "original-symbol",
+      "description_ru": "Квадратный контур, маршрут и треугольный указатель.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "edebff843eb8fc1585e5d7a83aa409ecfad537ecde811e92f40f92d01b1fc46b"
+    },
+    {
+      "id": "ping",
+      "path": "assets/symbols/ping.svg",
+      "kind": "original-symbol",
+      "description_ru": "Каплевидная метка остриём вниз с точкой в центре.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "2b50e43f1842fb957278e9ece30eac40b01abe1cc28e06ac97047662d43f6d03"
+    },
+    {
+      "id": "quest-available",
+      "path": "assets/symbols/quest-available.svg",
+      "kind": "original-symbol",
+      "description_ru": "Вертикальный штрих с отдельной точкой внизу.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "03bd9445a6cfdd1976946f921adfc611681af7a496c49c64261acf87f0ef906e"
+    },
+    {
+      "id": "quest-return",
+      "path": "assets/symbols/quest-return.svg",
+      "kind": "original-symbol",
+      "description_ru": "Изогнутый вопросительный штрих и точка.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "b75c0218ef2e44559636a5897799bdf34fafd15225e8c3c93e7e25b8de4e3569"
+    },
+    {
+      "id": "inventory",
+      "path": "assets/symbols/inventory.svg",
+      "kind": "original-symbol",
+      "description_ru": "Прямоугольная сумка, ручка и поперечный клапан.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "dc78dbf5515fa1b3f5b3fe696ded3e4ff009594d5b9a6d3dcf478ef179d9583d"
+    },
+    {
+      "id": "inventory-grid",
+      "path": "assets/symbols/inventory-grid.svg",
+      "kind": "original-symbol",
+      "description_ru": "Квадрат разделён на девять ячеек.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "d21cd0c144008fd126743d175410d7966718a71bd7a4912114f55a62bdcabf63"
+    },
+    {
+      "id": "active-slot",
+      "path": "assets/symbols/active-slot.svg",
+      "kind": "original-symbol",
+      "description_ru": "Две вложенные прямоугольные рамки.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "9cbab4d84f82adb9fdd92ee49544265c07893778b281acccca256dd9276cb397"
+    },
+    {
+      "id": "potion",
+      "path": "assets/symbols/potion.svg",
+      "kind": "original-symbol",
+      "description_ru": "Флакон с узким горлышком и цветным содержимым снизу.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "1eab2de5ce8aa0d141e40119d725449c971ad404bbaf526667e5a751cba19903"
+    },
+    {
+      "id": "timer",
+      "path": "assets/symbols/timer.svg",
+      "kind": "original-symbol",
+      "description_ru": "Окружность с двумя соединёнными стрелками.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "b3e505c32ead8fbabece5a91a2fb1922969f666290188bbc87a9755aab2d3e3c"
+    },
+    {
+      "id": "cooldown",
+      "path": "assets/symbols/cooldown.svg",
+      "kind": "original-symbol",
+      "description_ru": "Квадратная ячейка, полупрозрачный круговой сектор и цифра 3.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "1312a687213e655ee425487a5466365cde7172703b95a4c0d48360f5345ec237"
+    },
+    {
+      "id": "buff",
+      "path": "assets/symbols/buff.svg",
+      "kind": "original-symbol",
+      "description_ru": "Толстая стрелка вверх.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "d80a370f9d4397c87430a48bf81690cf661302a5efadd94bf9eb24c54edf7516"
+    },
+    {
+      "id": "debuff",
+      "path": "assets/symbols/debuff.svg",
+      "kind": "original-symbol",
+      "description_ru": "Толстая стрелка вниз.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "5b52d50e501ffb5b5a67fa384bb527a9ab96d6fd74df21d96c82754d049b44a1"
+    },
+    {
+      "id": "lock",
+      "path": "assets/symbols/lock.svg",
+      "kind": "original-symbol",
+      "description_ru": "Прямоугольный корпус, дужка и отверстие.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "8e3841f61678beb0be71fed49d9b9ee93a5933168d79e0816a77dbacbfddc114"
+    },
+    {
+      "id": "currency",
+      "path": "assets/symbols/currency.svg",
+      "kind": "original-symbol",
+      "description_ru": "Два концентрических круга и центральный штрих.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "e7ff3674a3a2ce52206ea3fbd6bc16e4b62da8d6e04e4efee1293ecedbbbd10f"
+    },
+    {
+      "id": "premium-currency",
+      "path": "assets/symbols/premium-currency.svg",
+      "kind": "original-symbol",
+      "description_ru": "Огранённый ромб с внутренними линиями.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "f2c4df38f8d7cb0c1cc5fef22b1cb329f87dba89b7a78922074d4e565796818f"
+    },
+    {
+      "id": "rarity-star",
+      "path": "assets/symbols/rarity-star.svg",
+      "kind": "original-symbol",
+      "description_ru": "Пятиконечная звезда.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "96e3b407164eda60be558ba65c0f780b8c92886cd2cc0a819639a91f2efc1736"
+    },
+    {
+      "id": "rarity-frame",
+      "path": "assets/symbols/rarity-frame.svg",
+      "kind": "original-symbol",
+      "description_ru": "Карточка, три строки и три точки снизу.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "79447e8d1e4135e39db0608b99a20d02e076dd9ac62381cdeb18fdb3b38bf6a5"
+    },
+    {
+      "id": "reroll",
+      "path": "assets/symbols/reroll.svg",
+      "kind": "original-symbol",
+      "description_ru": "Незамкнутая круговая стрелка.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "79f3e55841da61138c1345ae8f2fbfe579e6319b2a5af38192e1bcdda7a1bcb0"
+    },
+    {
+      "id": "board-cell",
+      "path": "assets/symbols/board-cell.svg",
+      "kind": "original-symbol",
+      "description_ru": "Шестиугольник с точкой в центре.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "37bb32e8e708ea582557390ea90a10974538e84166327b7853fe7fda6f6f05ea"
+    },
+    {
+      "id": "party",
+      "path": "assets/symbols/party.svg",
+      "kind": "original-symbol",
+      "description_ru": "Два условных силуэта людей разного размера.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "84c0415fd7902cff5af7ebc56f23dd2ec7711f6e10ca30b9c386ff35e3384f72"
+    },
+    {
+      "id": "turn-order",
+      "path": "assets/symbols/turn-order.svg",
+      "kind": "original-symbol",
+      "description_ru": "Две ячейки слева и стрелка последовательности справа.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "247faf6ee3578df19ac7daca25ba8c32570f2dbe24a278dfc987fea6377b68f4"
+    },
+    {
+      "id": "craft",
+      "path": "assets/symbols/craft.svg",
+      "kind": "original-symbol",
+      "description_ru": "Угловатая головка молотка и диагональная рукоять.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "530c1bd6dacbf80441c54273cf9d9e85c072b636c3c7e9f6565399351d5c5c87"
+    },
+    {
+      "id": "temperature",
+      "path": "assets/symbols/temperature.svg",
+      "kind": "original-symbol",
+      "description_ru": "Узкая трубка термометра с круглым резервуаром.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "b1837e4fd07b569ba77e052fd2579cba9a1ccb35e80a081642feca5305180137"
+    },
+    {
+      "id": "radiation",
+      "path": "assets/symbols/radiation.svg",
+      "kind": "original-symbol",
+      "description_ru": "Центральная точка и три расходящихся сектора.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "fe1c796eaa85ee4d22c7bd9e9649117e4ef5a18f488e3839af6e4fbfccd607fc"
+    },
+    {
+      "id": "warning",
+      "path": "assets/symbols/warning.svg",
+      "kind": "original-symbol",
+      "description_ru": "Треугольный контур с восклицательным знаком.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "f28e243f0a3803365ba684b812001ccb9e815da277b357e37701ad357ed48de2"
+    },
+    {
+      "id": "notification",
+      "path": "assets/symbols/notification.svg",
+      "kind": "original-symbol",
+      "description_ru": "Прямоугольная иконка и круглый бейдж с цифрой 1 справа сверху.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "7df1ac127db8dc332f2302d3ec585f7cbb028e2a85705ad17c5d23cc63c94003"
+    },
+    {
+      "id": "mail",
+      "path": "assets/symbols/mail.svg",
+      "kind": "original-symbol",
+      "description_ru": "Прямоугольный конверт с диагональными линиями клапана.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "8ed7529a235575f35edefd6dc32444af31664f9ccdb5a1d527325737fa104bb3"
+    },
+    {
+      "id": "element-pyro",
+      "path": "assets/symbols/element-pyro.svg",
+      "kind": "original-symbol",
+      "description_ru": "Асимметричный язык пламени с несколькими вершинами.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "af69b200b8640f2032fda617838626aa9e10cfa56a2cdcd14c09c7d2813beb39"
+    },
+    {
+      "id": "element-hydro",
+      "path": "assets/symbols/element-hydro.svg",
+      "kind": "original-symbol",
+      "description_ru": "Каплевидный контур с острым верхом.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "e17524ea6bd8612f7c35460145161aea697cdf3e8ad709eed542c4fdd98245ef"
+    },
+    {
+      "id": "element-electro",
+      "path": "assets/symbols/element-electro.svg",
+      "kind": "original-symbol",
+      "description_ru": "Ломаный силуэт молнии.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "21d8278670f7f3d8a76aab6924fbd6caba9a60dc754d0d140ed86bcac5953a3a"
+    },
+    {
+      "id": "element-cryo",
+      "path": "assets/symbols/element-cryo.svg",
+      "kind": "original-symbol",
+      "description_ru": "Шесть лучей снежинки с боковыми ответвлениями.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "0f15b35a15ec0a5f05a2ef85605d7ae42686541ac405a5de858288e849ce8faf"
+    },
+    {
+      "id": "element-dendro",
+      "path": "assets/symbols/element-dendro.svg",
+      "kind": "original-symbol",
+      "description_ru": "Лист с центральной жилкой и двумя ответвлениями.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "59078645b0081f53109fd7764bfac2864059a715bdf2d44acf6567d2454b819a"
+    },
+    {
+      "id": "element-anemo",
+      "path": "assets/symbols/element-anemo.svg",
+      "kind": "original-symbol",
+      "description_ru": "Три горизонтальные струи с завитками.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "8a05cc62b69d20dc03f609a9509d20141acd068743c4b3313a89c16c3ea43031"
+    },
+    {
+      "id": "element-geo",
+      "path": "assets/symbols/element-geo.svg",
+      "kind": "original-symbol",
+      "description_ru": "Многоугольный камень с линиями граней.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "d3f9d778527147e103ccc5185cb170d9a427c50c33f9825013ac45e08c924d90"
+    },
+    {
+      "id": "partial-fill",
+      "path": "assets/symbols/partial-fill.svg",
+      "kind": "original-symbol",
+      "description_ru": "Две разнесённые половины круга: заполненная слева и контурная справа.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "f32caa93ad6debd767c559685f072505781f945cb191b8173025857ce12bdec8"
+    },
+    {
+      "id": "range",
+      "path": "assets/symbols/range.svg",
+      "kind": "original-symbol",
+      "description_ru": "Полупрозрачный сектор с точкой в вершине.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "affd3710a6f430db7f3e371eacb4a70911340720c559426c9dc9f30a7611f28c"
+    },
+    {
+      "id": "skill-points",
+      "path": "assets/symbols/skill-points.svg",
+      "kind": "original-symbol",
+      "description_ru": "Три ромбовидные единицы над общей линией.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "0a3d48db363a8013b7b7086b54d7f91ad9d1f3ea242cb0409913832348f9eed6"
+    },
+    {
+      "id": "layout-doom",
+      "path": "assets/layouts/doom.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Слева внизу боеприпасы и здоровье; лицо около середины; далее броня, ключи и запасы боеприпасов. Это сокращённая схема, не трассировка. В базовом историческом HUD DOOM не следует дорисовывать современный постоянный прицел.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "fda2a19fb6f9c57a1887138d1ef12f1fad4ace7104579711ffafa6799c1e5ba5"
+    },
+    {
+      "id": "layout-diablo2",
+      "path": "assets/layouts/diablo2.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Две сферы по краям нижней панели; пояс и действия между ними; карта может накладываться на мир. Для LoD существует уменьшенная карта в верхнем углу с переключением стороны.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "5ab80d20e83e34a5ca6a76f4a4eff266e6588286392223ca7de92a9baf57f1ab"
+    },
+    {
+      "id": "layout-wow-classic",
+      "path": "assets/layouts/wow-classic.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Рабочая реконструкция: персонаж/цель слева сверху; миникарта справа сверху; действия снизу; задания справа. Знаки ! и ? и точные цвета заданий пока требуют руководства или снимка конкретного build.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "5b6a9cdfa799fbc4f010534c2b44ac813e5a4db5d367f950f30855c4843e5b42"
+    },
+    {
+      "id": "layout-wow-retail",
+      "path": "assets/layouts/wow-retail.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Схема показывает возможную компоновку; у Edit Mode нет единственного обязательного положения всех блоков.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "2f03fa5201c6c9f9a95dc696866a5ec25a6b9a4f7cf817a38ce0e2c34998064b"
+    },
+    {
+      "id": "layout-starcraft",
+      "path": "assets/layouts/starcraft.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Рабочая схема: миникарта внизу слева, выбранные юниты по центру снизу, команды справа снизу.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "bb2a41b5827a8e40c71235db625c787647b07e19fc1271ab20c6338a94b7022e"
+    },
+    {
+      "id": "layout-lol",
+      "path": "assets/layouts/lol.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Рабочая схема: умения снизу по центру, миникарта справа снизу, информация о матче сверху.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "d59d750977ec724cdf528bacbf3ceb37958bac5f69aab8f57ac2cb88871ebddd"
+    },
+    {
+      "id": "layout-valorant",
+      "path": "assets/layouts/valorant.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Рабочая схема: прицел в центре, миникарта слева сверху, состояние и умения снизу, команда и время сверху.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "f79b2ca4ca3a11e5a85f5eb5c3ae70081ede3344e3edaf4f8e1227115efd7bf1"
+    },
+    {
+      "id": "layout-tft-desktop",
+      "path": "assets/layouts/tft-desktop.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Рабочая схема: поле в центре, резерв перед нижним магазином; список игроков сбоку.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "b9c48c163e4bf71dbd37190d1ec4ac4e6f8a5da18235dd0a1097fbd6a4049733"
+    },
+    {
+      "id": "layout-tft-mobile",
+      "path": "assets/layouts/tft-mobile.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Положение магазина сверху подтверждено текстом; размеры блоков ниже — исследовательские. Нельзя переносить нижний PC-магазин на мобильную версию 2020 без проверки.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "a6eba8a9d0ae3712ff59adf844eefd6578d0f5cd0d2b811b638eaf8b6f9e12f2"
+    },
+    {
+      "id": "layout-minecraft",
+      "path": "assets/layouts/minecraft.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Внизу горизонтальная последовательность девяти слотов; рамка отличает выбранный. Health, hunger и oxygen зависят от режима; творческий и survival нельзя объединять в один снимок.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "d0a18d505a10c45ff7fd40bd80cb0d4689e6306d1ee9ba30542ead92122db688"
+    },
+    {
+      "id": "layout-rust",
+      "path": "assets/layouts/rust.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Схема совмещает карту исследования HUD: hotbar снизу, показатели справа снизу, пространственный контур в мире. Tech Tree — отдельный экран; его вкладки не показаны поверх боя в реальном снимке.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "f23401c455cc366fd0cdd6670c32c592440f4716c21a52cc5a877e5042fd05a0"
+    },
+    {
+      "id": "layout-valheim",
+      "path": "assets/layouts/valheim.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Рабочая схема: hotbar слева сверху, миникарта справа сверху, еда/жизнь слева снизу, stamina ближе к низу центра.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "554ed89127b84e57a264227a6812159dd518217b7ccd92c7b0a89487ef08770a"
+    },
+    {
+      "id": "layout-genshin",
+      "path": "assets/layouts/genshin.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Рабочая PC-схема: миникарта слева сверху, отряд справа, умения справа снизу, здоровье снизу. Панель touch и меню wish — отдельные экраны; их нельзя описать одной боевой раскладкой.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "1d4221fc1e45065b22c580a0179d1c9cb25ddfcc56323409b57e3987a4fc36ca"
+    },
+    {
+      "id": "layout-hsr",
+      "path": "assets/layouts/hsr.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Рабочая схема: последовательность действий слева, состояние врагов сверху, отряд снизу, выбор действия справа снизу.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "8aac4674612855f6d3fd138b15badfe87c30c556abbc69c0e13a530a38000085"
+    },
+    {
+      "id": "layout-arknights",
+      "path": "assets/layouts/arknights.svg",
+      "kind": "original-layout-schematic",
+      "description_ru": "Рабочая схема боя: таймер/скорость сверху, поле в центре, операторы снизу, стоимость размещения рядом с выбором. Меню найма, редкость, skill rank и promotion — отдельные системы.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "9825532ac5541313081239d1f3d4fc9252e2d9fcc55812c046ba22b5b2acff72"
+    },
+    {
+      "id": "symbol-atlas",
+      "path": "assets/symbol-atlas.svg",
+      "kind": "original-contact-sheet",
+      "description_ru": "Обзор оригинальных аналитических символов.",
+      "creator": "VI Visual Interaction research / Codex-assisted",
+      "license": "CC-BY-4.0",
+      "source": "created-for-this-repository; no copied game art",
+      "sha256": "3455c135ff41c482cb40e6d50401b15540ace2d3c022d64c954085e010af4265"
+    }
+  ]
+}
