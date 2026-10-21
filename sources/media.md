@@ -23,3 +23,7 @@
 - [starcraft: файл изображения](https://classic.battle.net/images/battle/scc/pix/move.gif) — Blizzard Entertainment. Ссылка извлечена из официального руководства; чтение GIF инструментом не поддержано. Только ссылка; разрешение на копирование не установлено.
 - [tft-mobile: файл изображения](https://cmsassets.rgpub.io/sanity/images/dsfx7636/news_live/9066b03a0475d54b1ca455dc34dd61d1529c729d-1228x636.jpg) — Riot Games: Riot Beernana, BarackProbama, Leelor. 1228×636; URL открыт в браузере; захват для анализа не сработал, пиксели не размечены. Только ссылка; разрешение на копирование не установлено.
 - [rust: файл изображения](https://files.facepunch.com/jakerich/AHIyhlsKkT9KhqsT/pcoYPbH7ToM4lNAO.png) — Facepunch Studios; разделы Jake_Rich и Jarryd Campi. Ссылка извлечена из раздела запрета строительства; получение файла вернуло cache miss. Только ссылка; разрешение на копирование не установлено.
+
+## Исторические референсы: VI Research 09 / Shape Grammar
+
+[Шесть референсов Родченко / ВХУТЕМАСа](../docs/09-shape-grammar.md): скан книжной страницы, самостоятельные работы MoMA, реплики на выставке MAK и учебная работа Ахтырко в ГТГ. Атрибуция, даты, проверка и права приведены в карточках; библиография — в sources/manifest.json. Историческая подборка хранится отдельно от 13 игровых записей sources/media.json, связанных с case_id. Изображения не копируются и не встраиваются.
