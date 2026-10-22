@@ -48,9 +48,10 @@ if($('#source-query')){
 
 if($('#select-object')){
   const select=$('#select-object'),apply=$('#apply-object'),input=$('#object-input'),label=$('#object-label'),phase=$('#phase-label'),box=$('.lab-object'),status=$('#lab-status');
-  select.addEventListener('click',()=>{box.dataset.phase='selected';phase.textContent='1 · Выбран';input.disabled=false;apply.disabled=!input.value.trim();select.disabled=true;status.textContent='Жёлтый: выбор. Измените подпись — начнётся редактирование.';input.focus();});
-  input.addEventListener('input',()=>{box.dataset.phase='editing';phase.textContent='2 · Редактирование';label.textContent=input.value.trim()||'Без подписи';apply.disabled=!input.value.trim();status.textContent=input.value.trim()?'Оранжевый: изменение существующего. Подтвердите результат.':'Введите подпись, чтобы подтвердить.';});
-  apply.addEventListener('click',()=>{if(!input.value.trim())return;label.textContent=input.value.trim();box.dataset.phase='applied';phase.textContent='3 · Подтверждён';input.disabled=true;apply.disabled=true;select.disabled=false;select.textContent='1 · Выбрать снова';status.textContent='Зелёный: принятие, Apply. Результат только в этом упражнении; файлы не изменены.';select.focus();});
+  // This exercise demonstrates every ACTION step; it is not a general UI rule.
+  select.addEventListener('click',()=>{box.dataset.phase='selected';phase.textContent='1 · Выбран';input.disabled=false;apply.disabled=true;select.disabled=true;status.textContent='Жёлтый: выбор. Измените подпись — начнётся редактирование.';input.focus();});
+  input.addEventListener('input',()=>{if(input.disabled)return;box.dataset.phase='editing';phase.textContent='2 · Редактирование';label.textContent=input.value.trim()||'Без подписи';apply.disabled=!input.value.trim();status.textContent=input.value.trim()?'Оранжевый: изменение существующего. Подтвердите результат.':'Введите подпись, чтобы подтвердить.';});
+  apply.addEventListener('click',()=>{if(box.dataset.phase!=='editing'||input.disabled||!input.value.trim())return;label.textContent=input.value.trim();box.dataset.phase='applied';phase.textContent='3 · Подтверждён';input.disabled=true;apply.disabled=true;select.disabled=false;select.textContent='1 · Выбрать снова';status.textContent='Зелёный: принятие, Apply. Результат только в этом упражнении; файлы не изменены.';select.focus();});
   $('#reset-object').addEventListener('click',()=>{input.value='Новый объект';input.disabled=true;apply.disabled=true;select.disabled=false;select.textContent='1 · Выбрать';label.textContent='Новый объект';phase.textContent='Ожидает выбора';box.dataset.phase='idle';status.textContent='Выберите объект, чтобы перейти к редактированию.';select.focus();});
 }
 

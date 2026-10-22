@@ -4,6 +4,36 @@ export const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&
 export const slug = value => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
 export const docUrl = file => '/read/' + file.replace(/\.md$/, '.html');
 
+// Index explicit evidence annotations, never a whole section/document as a fact.
+// Lists (including status glossaries), tables, code and unmarked prose are excluded.
+export function documentClaims(text, file) {
+  const sections=[], ids=new Map();let section={title:file,id:'',lines:[]},inCode=false;
+  for(const line of text.replace(/\r/g,'').split('\n')){
+    if(line.startsWith('```')){inCode=!inCode;section.lines.push('');continue;}
+    if(inCode)continue;
+    const heading=line.match(/^#{1,6} (.+)$/);
+    if(heading){
+      sections.push(section);const title=heading[1],base=slug(title),count=ids.get(base)||0;
+      ids.set(base,count+1);section={title,id:base+(count?'-'+count:''),lines:[]};
+    }else section.lines.push(line);
+  }
+  sections.push(section);
+  return sections.flatMap(s=>{
+    const body=s.lines.join('\n');
+    const source_urls=[...new Set([...body.matchAll(/\]\((https?:\/\/[^)]+)\)/g)].map(m=>m[1]))];
+    return body.split(/\n\s*\n/).flatMap(paragraph=>{
+      if(/^\s*(?:[-*] |\d+\. |\|)/.test(paragraph))return [];
+      const markers=[...paragraph.matchAll(/\*\*([^*\n]+):\*\*\s*/g)];
+      return markers.flatMap((m,i)=>{
+        const status=m[1].match(/^(source-confirmed|source-conflict|needs-verification)(?:,|$)/)?.[1];
+        if(!status || (status==='source-confirmed'&&!source_urls.length))return [];
+        const text=paragraph.slice(m.index+m[0].length,markers[i+1]?.index??paragraph.length).trim();
+        return text?[{title:s.title,url:docUrl(file)+(s.id?'#'+s.id:''),text,status,source_urls}]:[];
+      });
+    });
+  });
+}
+
 export function resolveLink(href, file) {
   if (/^(https?:|chatgpt-conversation:)/i.test(href)) return href;
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('//')) return null;

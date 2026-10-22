@@ -5,7 +5,8 @@ import path from 'node:path';
 import http from 'node:http';
 import { execFileSync,spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { markdown,resolveLink } from '../site/lib.mjs';
+import { markdown,resolveLink,documentClaims,escape } from '../site/lib.mjs';
+import vm from 'node:vm';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),dist=path.join(root,'.site-dist');
 const json=p=>JSON.parse(fs.readFileSync(path.join(root,p),'utf8'));
 execFileSync(process.execPath,['scripts/build-site.mjs'],{cwd:root,stdio:'pipe'});
@@ -40,6 +41,74 @@ test('owner semantics and historical provenance remain separate from game meanin
   assert.match(json('data/colors.json').colors.find(c=>c.id==='green').meaning_ru,/DOOM/);
 });
 
+test('all 15 exact definitions and five named sequences match the committed VI MASTER',()=>{
+  const committed=JSON.parse(execFileSync('git',['show','1914bac4446385267f02dbdd83e7d3ed4061eb9b:data/vi-semantics.json'],{cwd:root,encoding:'utf8'}));
+  const current=json('data/vi-semantics.json');
+  assert.deepEqual(current,committed,'VI MASTER must remain unchanged, including definitions, steps and families');
+  const html=fs.readFileSync(path.join(dist,'modules/color.html'),'utf8');
+  for(const c of committed.colors)assert.ok(html.includes(`<h3>${escape(c.name)}</h3><p>${escape(c.meaning)}</p>`),c.id);
+  const rendered=[...html.matchAll(/<div class="sequence"><h3>(.*?)<\/h3><div>(.*?)<\/div><\/div>/g)];
+  assert.equal(rendered.length,5);
+  for(const [i,match] of rendered.entries()){
+    assert.equal(match[1],committed.sequences[i].name);
+    assert.deepEqual([...match[2].matchAll(/class="swatch swatch-([a-z]+)"/g)].map(m=>m[1]),committed.sequences[i].colors);
+    assert.deepEqual([...match[2].matchAll(/<b>(.*?)<\/b>/g)].map(m=>m[1]),committed.sequences[i].steps);
+  }
+});
+
+test('search indexes exact case/color claims and separates mixed document evidence',()=>{
+  const index=json('.site-dist/search-index.json'),claims=index.filter(r=>r.kind==='Утверждения');
+  for(const c of json('data/cases.json').cases)for(const f of c.fact_claims){
+    const row=claims.find(r=>r.url===`/cases/${c.id}.html#${f.id}`);
+    assert.ok(row,f.id);assert.equal(row.text,f.text_ru);assert.equal(row.status,f.status);assert.deepEqual(row.source_ids,f.source_ids);
+    assert.equal(index.find(r=>r.url===`/cases/${c.id}.html`).status,'');
+  }
+  for(const c of json('data/colors.json').colors){
+    const row=claims.find(r=>r.url===`/modules/context.html#color-claim-${c.id}`);
+    assert.equal(row.text,c.meaning_ru);assert.equal(row.status,c.status);
+    assert.ok(!row.text.includes(c.caveat_ru),'Do not promote caveats to confirmed claims');
+  }
+  const history=claims.filter(r=>r.origin==='docs/09-shape-grammar.md');
+  assert.equal(history.filter(r=>r.status==='source-confirmed').length,6);
+  assert.equal(history.filter(r=>r.status==='needs-verification').length,3);
+  const confirmed=history.filter(r=>r.status==='source-confirmed'&&/ахтырко/i.test(r.title+' '+r.text));
+  assert.equal(confirmed.length,2);assert.ok(confirmed.some(r=>r.text.includes('Автор работы — Ахтырко; Родченко — преподаватель')));
+  for(const r of history.filter(r=>r.status==='source-confirmed')){
+    assert.ok(r.source_urls.length);assert.doesNotMatch(r.text,/VI-гипотеза|тождество листов|точные даты отдельных|даты изготовления и авторы/);
+  }
+  assert.ok(claims.some(r=>r.status==='source-conflict'&&r.text.includes('Magic item')));
+  assert.ok(index.filter(r=>r.kind==='Документы').every(r=>r.status===''));
+  assert.ok(!claims.some(r=>r.origin==='docs/provenance.md'),'Status glossary is not evidence');
+  assert.ok(!claims.some(r=>r.text.includes('Историческая раскладка ещё не source-confirmed')));
+});
+
+test('claim extraction never infers confirmation from mentions, code, glossaries or adjacent hypotheses',()=>{
+  const text='# Mixed\n\n[Source](https://example.com/evidence)\n\n**source-confirmed:** Fact. **needs-verification:** Unknown. **VI-гипотеза:** Speculation.\n\nNot source-confirmed.\n\n- **source-confirmed:** glossary.\n\n```\n**source-confirmed:** code.\n```\n\n## Unsourced\n\n**source-confirmed:** no evidence link.';
+  const claims=documentClaims(text,'docs/test.md');
+  assert.deepEqual(claims.map(c=>[c.status,c.text]),[['source-confirmed','Fact.'],['needs-verification','Unknown.']]);
+  assert.ok(claims.every(c=>c.url==='/read/docs/test.html#mixed'));
+});
+
+test('ACTION guards confirmation, editing, repeat selection and reset',()=>{
+  const elements=new Map();
+  for(const id of ['#color-mode','#select-object','#apply-object','#object-input','#object-label','#phase-label','.lab-object','#lab-status','#reset-object']){
+    elements.set(id,{disabled:false,value:'Новый объект',dataset:{phase:'idle'},listeners:{},addEventListener(type,fn){this.listeners[type]=fn;},setAttribute(){},focus(){},click(){if(!this.disabled)this.listeners.click?.();}});
+  }
+  const get=id=>elements.get(id),select=get('#select-object'),apply=get('#apply-object'),input=get('#object-input'),box=get('.lab-object');
+  input.disabled=true;apply.disabled=true;
+  const document={querySelector:s=>get(s)||null,body:{classList:{toggle(){}}},addEventListener(){}};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'site/app.js'),'utf8'),{document,location:{search:'',hash:''},URLSearchParams,localStorage:{getItem(){return null;}},window:{addEventListener(){}}});
+  apply.listeners.click();input.listeners.input();assert.equal(box.dataset.phase,'idle');
+  for(let cycle=0;cycle<2;cycle++){
+    select.click();assert.equal(box.dataset.phase,'selected');assert.equal(apply.disabled,true);assert.equal(input.disabled,false);
+    apply.click();apply.listeners.click();assert.equal(box.dataset.phase,'selected','Even a synthetic click cannot bypass editing');
+    input.value=' ';input.listeners.input();assert.equal(apply.disabled,true);apply.listeners.click();assert.equal(box.dataset.phase,'editing');
+    input.value='Edited '+cycle;input.listeners.input();assert.equal(apply.disabled,false);
+    apply.click();assert.equal(box.dataset.phase,'applied');assert.equal(input.disabled,true);assert.equal(apply.disabled,true);
+  }
+  get('#reset-object').click();assert.equal(box.dataset.phase,'idle');assert.equal(input.value,'Новый объект');assert.equal(input.disabled,true);assert.equal(apply.disabled,true);assert.equal(select.disabled,false);
+});
+
 test('Markdown escapes scripts, rejects executable URLs and converts document links',()=>{
   const result=markdown('# Example\n\n<script>alert(1)</script>\n\n[x](javascript:alert)\n\n[x](../docs/theory.md)\n\n![remote](https://example.com/pic.png)','docs/test.md').html;
   assert.ok(!result.includes('<script>'));assert.ok(!result.includes('href="javascript:'));assert.ok(!result.includes('<img'));
@@ -53,7 +122,7 @@ test('search covers all cases, symbols and owner-approved definitions with worki
   assert.equal(index.filter(r=>r.kind==='Игровые кейсы').length,15);
   assert.equal(index.filter(r=>r.kind==='Символы').length,55);
   assert.equal(index.filter(r=>r.kind==='Семантика VI').length,20);
-  for(const row of index){const url=new URL(row.url,'http://local');const target=path.join(dist,url.pathname);assert.ok(fs.existsSync(target),row.url);if(url.hash)assert.ok(fs.readFileSync(target,'utf8').includes(`id="${url.hash.slice(1)}"`),row.url);}
+  for(const row of index){const url=new URL(row.url,'http://local');const target=path.join(dist,url.pathname);assert.ok(fs.existsSync(target),row.url);if(url.hash)assert.ok(fs.readFileSync(target,'utf8').includes(`id="${decodeURIComponent(url.hash.slice(1))}"`),row.url);}
 });
 
 test('loopback server serves pages and 404, denies traversal and writes',async()=>{
