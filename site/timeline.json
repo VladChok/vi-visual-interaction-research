@@ -1,0 +1,9 @@
+[
+  {"period":"1993","title":"Статусная панель","description":"Числа, лицо, цветовая обратная связь","case_ids":["doom"],"source_ids":["doom-code"],"scope":"Игра 1993; исходный код 1997"},
+  {"period":"Классическая RTS","title":"Команды и группы","description":"Выбор юнита, горячая клавиша, команда","case_ids":["starcraft"],"source_ids":["sc-hotkeys"],"scope":"Период руководства; точный build не зафиксирован"},
+  {"period":"2000 / LoD","title":"Предмет и категория","description":"Слоты, ресурсы, пояс и цвет редкости","case_ids":["diablo2"],"source_ids":["d2-controls"],"scope":"Diablo II; отдельные функции LoD"},
+  {"period":"2004 → 2022","title":"Слои и компоновка","description":"Исторический WoW и настраиваемый HUD","case_ids":["wow-classic","wow-retail","lol"],"source_ids":[],"scope":"Даты WoW; LoL — отдельное современное руководство"},
+  {"period":"Survival / mobile","title":"Ресурс и устройство","description":"Hotbar, строительство и переход к касанию","case_ids":["minecraft","rust","valheim","tft-desktop","tft-mobile"],"source_ids":[],"scope":"Разные периоды; TFT Mobile beta 2020"},
+  {"period":"2020–2024","title":"Контекстные системы","description":"Отряд, коллекция, бой и экономика","case_ids":["genshin","hsr","arknights","valorant"],"source_ids":[],"scope":"Периоды документов; не общий build игр"},
+  {"period":"2025–2026","title":"Открытый горизонт","description":"Добавить проверенные версии и наблюдения","case_ids":[],"source_ids":[],"scope":"Пробел исследования · needs-verification"}
+]

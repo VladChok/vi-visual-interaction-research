@@ -15,7 +15,7 @@ for(const a of assets){exists(a.path);const b=fs.readFileSync(path.join(root,a.p
 for(const m of media){assert(ci.has(m.case_id)&&so.has(m.source_id),'Broken media relation');assert(m.attribution&&m.rights_status&&m.permission_to_redistribute,'Missing rights');assert(m.local_path===null,'Unreviewed screenshot copy');}
 for(const c of colors)c.source_ids.forEach(id=>assert(so.has(id),'Unknown color source'));
 for(const s of sources){assert(/^https:\/\//.test(s.url),'Source URL');assert(s.attribution&&s.access_status&&s.checked_on,'Source metadata');}
-const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.name==='.git'?[]:e.isDirectory()?walk(path.join(d,e.name)):[path.join(d,e.name)]);
+const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>['.git','.site-dist','node_modules','.qa'].includes(e.name)?[]:e.isDirectory()?walk(path.join(d,e.name)):[path.join(d,e.name)]);
 for(const f of walk(root).filter(f=>f.endsWith('.md'))){const text=fs.readFileSync(f,'utf8');for(const m of text.matchAll(/\]\(([^)]+)\)/g)){const target=m[1].split('#')[0];if(!target||/^[a-z][a-z0-9+.-]*:/i.test(target))continue;assert(fs.existsSync(path.resolve(path.dirname(f),decodeURIComponent(target))),'Broken link in '+f+': '+target);}}
 assert(read('data/observations.json').observations.length===0,'Review new observations and update validator policy');
 for(const h of read('data/hypotheses.json').hypotheses){assert(h.tested===false&&h.results===null,'Unexpected experiment claim');h.case_ids.forEach(id=>assert(ci.has(id),'Unknown hypothesis case'));}

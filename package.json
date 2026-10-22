@@ -1,0 +1,12 @@
+{
+  "name": "vi-visual-interaction-research",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-site.mjs",
+    "dev": "node scripts/build-site.mjs && node scripts/serve-site.mjs",
+    "preview": "node scripts/serve-site.mjs",
+    "test": "node scripts/validate.mjs && node --test tests/site.test.mjs"
+  },
+  "engines": { "node": ">=18" }
+}
