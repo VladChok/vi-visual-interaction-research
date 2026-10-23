@@ -4,3 +4,4 @@ Thumbs.db
 *.tmp
 .site-dist/
 .qa/
+.local-dev/

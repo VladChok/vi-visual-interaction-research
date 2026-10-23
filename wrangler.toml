@@ -1,0 +1,37 @@
+# VI Atlas private-access gate — forward-looking Wrangler config stub.
+#
+# NOT EXERCISED in this pass: `wrangler` is not installed in this
+# environment (no network install was performed — see
+# docs/private-access.md), no Cloudflare login was touched, no KV namespace
+# was created, and nothing here was deployed. Local development/testing
+# instead uses scripts/serve-worker.mjs, a plain-Node stand-in — see that
+# script's header and docs/private-access.md for what it does and does not
+# emulate faithfully.
+#
+# This file documents the intended real configuration for whenever a real
+# deploy is explicitly approved by OWNER.
+
+name = "vi-atlas-private-access"
+main = "worker/handler.mjs"
+compatibility_date = "2026-10-24"
+
+[assets]
+directory = "./.site-dist"
+binding = "ASSETS"
+# Critical requirement from the accepted design: without this, a static
+# asset could be served by the platform before the session check in
+# worker/handler.mjs ever runs.
+run_worker_first = true
+
+[[kv_namespaces]]
+binding = "ACCESS_KV"
+id = "REPLACE_WITH_REAL_KV_NAMESPACE_ID" # created only with explicit OWNER approval, never from this stub
+
+# Cloudflare Workers Rate Limiting binding for POST /auth/login.
+# Left commented out: no production rate-limiting resource has been created.
+# Exact binding syntax should be verified against current Cloudflare docs at
+# deploy time, not copied blindly from this placeholder.
+# [[unsafe.bindings]]
+# name = "AUTH_LOGIN_LIMITER"
+# type = "ratelimit"
+# namespace_id = "REPLACE_WITH_REAL_RATE_LIMIT_NAMESPACE_ID"
