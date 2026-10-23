@@ -46,6 +46,16 @@ if($('#source-query')){
   q.addEventListener('input',filter);kind.addEventListener('change',filter);$('#source-reset').addEventListener('click',()=>{q.value='';kind.value='all';filter();q.focus();});filter();
 }
 
+if($('#symbol-query')){
+  const q=$('#symbol-query'),cards=[...document.querySelectorAll('.symbol-card')],count=$('#symbol-count'),empty=$('#symbol-empty');
+  function filter(){
+    const query=normalize(q.value.trim());let shown=0;
+    for(const card of cards){const name=normalize(card.querySelector('summary span').textContent);const show=!query||name.includes(query);card.hidden=!show;if(show)shown++;}
+    count.textContent=`Показано: ${shown} из ${cards.length}`;empty.hidden=!!shown;
+  }
+  q.addEventListener('input',filter);filter();
+}
+
 if($('#select-object')){
   const select=$('#select-object'),apply=$('#apply-object'),input=$('#object-input'),label=$('#object-label'),phase=$('#phase-label'),box=$('.lab-object'),status=$('#lab-status');
   // This exercise demonstrates every ACTION step; it is not a general UI rule.
