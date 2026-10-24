@@ -25,10 +25,15 @@ const MAX_BODY_BYTES = 4096;
 const MAX_LABEL_LENGTH = 200;
 const ACTIONS = new Set(['revoke-key', 'revoke-session', 'reset-device', 'replace-key', 'status']);
 
-export async function handleAdminRequest(request, env) {
+// authenticatorOverrides is test-only (never passed by worker/admin/entry.mjs
+// in production): it lets tests inject a JWKS fetch stub and a short cache/
+// cooldown for the cloudflare-access mode without any real network call,
+// while exercising the real request flow — including that an unauthorized
+// caller never reaches route() and therefore never touches a Durable Object.
+export async function handleAdminRequest(request, env, authenticatorOverrides = {}) {
   let response;
   try {
-    const authenticator = createAdminAuthenticator(env);
+    const authenticator = createAdminAuthenticator(env, authenticatorOverrides);
     if (!env.ACCESS_USER || !env.ACCESS_REGISTRY) throw new Error('admin_unconfigured');
     response = (await authenticator.authenticate(request))
       ? await route(request, env)

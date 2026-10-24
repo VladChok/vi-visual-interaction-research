@@ -5,6 +5,15 @@
 // ADMIN_AUTH_MODE and ADMIN_DEV_TOKEN are never written here: locally they
 // come from an env file passed to `wrangler dev --env-file` (kept outside the
 // repo) or from the test harness. With no mode set, every request gets 503.
+//
+// ADMIN_AUTH_MODE=cloudflare-access (P2.4-B2, production, not yet deployed)
+// needs three more vars, also never written here — same env-file rule:
+//   ADMIN_ACCESS_TEAM_DOMAIN       e.g. <team>.cloudflareaccess.com
+//   ADMIN_ACCESS_AUD               the Access application's AUD tag
+//   ADMIN_ACCESS_SERVICE_CLIENT_ID the Manager's service token Client ID
+// See docs/private-access-v2.md, "P2.4-B2 — Cloudflare Access production
+// authenticator", for what these mean and the Access application/Service
+// Auth policy contract that must exist on the Cloudflare side first.
 {
   "name": "vi-atlas-access-admin",
   "main": "./worker/admin/entry.mjs",

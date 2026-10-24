@@ -1,23 +1,35 @@
 // Access Manager backend for DO mode: the same store interface the Manager
 // handler uses, implemented by calls to the Admin Worker (worker/admin/).
-// Runs only inside the Manager's Node server — the admin URL and token never
-// reach the browser page. The token travels in the Authorization header,
-// never in a URL; nothing here logs.
+// Runs only inside the Manager's Node server — the admin URL and any
+// credential never reach the browser page. Credentials travel only in
+// request headers, never in a URL; nothing here logs.
+//
+// Two ways to authenticate to the Admin Worker, matching its two auth modes
+// (worker/admin/auth.mjs): `token` sends the local dev-token Bearer header;
+// `serviceCredentials` sends the Cloudflare Access service-token headers
+// (CF-Access-Client-Id / CF-Access-Client-Secret) instead — Cloudflare's edge
+// checks those against the Access application's Service Auth policy and only
+// then attaches the Cf-Access-Jwt-Assertion the Admin Worker actually
+// verifies; this module never constructs or sees that JWT itself. Exactly
+// one of the two is expected per instance (manager/backend.mjs picks which).
 //
 // It also offers three capability methods the handler prefers when present
 // (listUserStates, revokeActiveKey, revokeUserSession), because a remote user
 // is addressed by userId rather than by local key/session ids.
 import { randomToken } from '../worker/auth.mjs';
 
-export function createRemoteAdminStore({ baseUrl, token, fetchImpl = fetch }) {
+export function createRemoteAdminStore({ baseUrl, token, serviceCredentials, fetchImpl = fetch }) {
   const base = new URL(baseUrl);
+  const authHeaders = serviceCredentials
+    ? { 'cf-access-client-id': serviceCredentials.clientId, 'cf-access-client-secret': serviceCredentials.clientSecret }
+    : { authorization: 'Bearer ' + token };
 
   async function call(method, path, body) {
     const res = await fetchImpl(new URL(path, base).toString(), {
       method,
       redirect: 'error',
       headers: {
-        authorization: 'Bearer ' + token,
+        ...authHeaders,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),

@@ -329,13 +329,28 @@ test('12. invalid admin auth is denied: wrong token, wrong carrier, browser orig
     assert.ok(!body.includes(label));
   }
 
-  // Mode boundary, exercised directly: unset → 503, production mode not built yet → 401.
+  // Mode boundary, exercised directly: unset → 503; a well-formed but
+  // incomplete config (missing ADMIN_DEV_TOKEN, or — since P2.4-B2 —
+  // cloudflare-access without its ADMIN_ACCESS_* config) fails closed with
+  // the same 503, never a 401 that would imply the mode itself is wired up.
+  // A fully-configured cloudflare-access mode with no JWT at all correctly
+  // answers 401 (the exhaustive JWT scenarios live in
+  // tests/access-v2-admin-auth.test.mjs).
   const fakeEnv = (mode) => ({ ADMIN_AUTH_MODE: mode, ADMIN_DEV_TOKEN: ADMIN_TOKEN, ACCESS_USER: {}, ACCESS_REGISTRY: {} });
   const request = () => new Request(ADMIN + '/admin/users', { headers: { authorization: 'Bearer ' + ADMIN_TOKEN } });
   assert.equal((await handleAdminRequest(request(), fakeEnv(undefined))).status, 503);
   assert.equal((await handleAdminRequest(request(), fakeEnv('anything-else'))).status, 503);
   assert.equal((await handleAdminRequest(request(), { ...fakeEnv('dev-token'), ADMIN_DEV_TOKEN: 'short' })).status, 503);
-  assert.equal((await handleAdminRequest(request(), fakeEnv('cloudflare-access'))).status, 401);
+  assert.equal((await handleAdminRequest(request(), fakeEnv('cloudflare-access'))).status, 503, 'cloudflare-access without ADMIN_ACCESS_* config must fail closed, not fall back to a bare denial');
+
+  const configuredAccessEnv = {
+    ADMIN_AUTH_MODE: 'cloudflare-access',
+    ADMIN_ACCESS_TEAM_DOMAIN: 'test-team.cloudflareaccess.com',
+    ADMIN_ACCESS_AUD: 'c'.repeat(64),
+    ADMIN_ACCESS_SERVICE_CLIENT_ID: '0123456789abcdef0123456789abcdef.access',
+    ACCESS_USER: {}, ACCESS_REGISTRY: {},
+  };
+  assert.equal((await handleAdminRequest(request(), configuredAccessEnv)).status, 401, 'no Cf-Access-Jwt-Assertion header at all → unauthorized, not a crash');
 });
 
 test('13. the admin API does not exist on the Atlas gateway', async () => {

@@ -6,6 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createManagerHandler } from '../manager/handler.mjs';
 import { createNodeBridge, MAX_BODY_BYTES } from '../manager/server.mjs';
+import { resolveManagerBackend } from '../manager/backend.mjs';
+import { createRemoteAdminStore } from '../manager/remoteStore.mjs';
 import { createDomainStore, createMemoryBackend } from '../worker/v2/store.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -324,4 +326,80 @@ test('P2.4-B1 11. Manager API responses carry Cache-Control: private, no-store a
   const denied = await handle(req('/api/state'));
   assert.equal(denied.status, 403);
   assert.equal(denied.headers.get('cache-control'), 'private, no-store');
+});
+
+// ---- P2.4-B2: Manager → Admin Worker Cloudflare Access service credentials
+
+test('P2.4-B2 17. in access mode, the Manager sends CF-Access-Client-Id/-Secret (never a Bearer admin token) only to the configured HTTPS Admin endpoint', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), headers: { ...init.headers } });
+    return new Response(JSON.stringify({ users: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const readFile = (p) => ({ 'id.txt': '0123456789abcdef0123456789abcdef.access', 'secret.txt': 'S'.repeat(64) })[p];
+  const backend = resolveManagerBackend(
+    { MANAGER_BACKEND: 'access', MANAGER_ADMIN_URL: 'https://admin.example', MANAGER_ADMIN_CLIENT_ID_FILE: 'id.txt', MANAGER_ADMIN_CLIENT_SECRET_FILE: 'secret.txt' },
+    { readFile, fetchImpl },
+  );
+  assert.equal(backend.mode, 'access');
+  await backend.store.listUserStates();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://admin.example/admin/users');
+  assert.equal(calls[0].headers['cf-access-client-id'], '0123456789abcdef0123456789abcdef.access');
+  assert.equal(calls[0].headers['cf-access-client-secret'], 'S'.repeat(64));
+  assert.ok(!('authorization' in calls[0].headers), 'access mode must never send the dev-token Bearer header');
+
+  // The endpoint itself must be https — no loopback exception in this mode.
+  for (const badUrl of ['http://127.0.0.1:8788', 'http://admin.example', 'ftp://admin.example']) {
+    assert.throws(() => resolveManagerBackend(
+      { MANAGER_BACKEND: 'access', MANAGER_ADMIN_URL: badUrl, MANAGER_ADMIN_CLIENT_ID_FILE: 'id.txt', MANAGER_ADMIN_CLIENT_SECRET_FILE: 'secret.txt' },
+      { readFile, fetchImpl },
+    ), /https/);
+  }
+  for (const missing of [
+    { MANAGER_BACKEND: 'access', MANAGER_ADMIN_URL: 'https://admin.example', MANAGER_ADMIN_CLIENT_SECRET_FILE: 'secret.txt' },
+    { MANAGER_BACKEND: 'access', MANAGER_ADMIN_URL: 'https://admin.example', MANAGER_ADMIN_CLIENT_ID_FILE: 'id.txt' },
+  ]) {
+    assert.throws(() => resolveManagerBackend(missing, { readFile, fetchImpl }));
+  }
+  const badCreds = (id, secret) => () => resolveManagerBackend(
+    { MANAGER_BACKEND: 'access', MANAGER_ADMIN_URL: 'https://admin.example', MANAGER_ADMIN_CLIENT_ID_FILE: 'id.txt', MANAGER_ADMIN_CLIENT_SECRET_FILE: 'secret.txt' },
+    { readFile: (p) => ({ 'id.txt': id, 'secret.txt': secret })[p], fetchImpl },
+  );
+  assert.throws(badCreds('not-a-client-id', 'S'.repeat(64)), 'a malformed Client ID must be rejected');
+  assert.throws(badCreds('0123456789abcdef0123456789abcdef.access', 'short'), 'a too-short Client Secret must be rejected');
+});
+
+test('P2.4-B2 18. Cloudflare Access service credentials never reach the Manager frontend: not in the page, not in any /api/* response, not in the backend label', async () => {
+  const CLIENT_ID = '0123456789abcdef0123456789abcdef.access';
+  const CLIENT_SECRET = 'T'.repeat(64);
+  const fetchImpl = async () => new Response(JSON.stringify({ users: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  const readFile = (p) => ({ 'id.txt': CLIENT_ID, 'secret.txt': CLIENT_SECRET })[p];
+  const backend = resolveManagerBackend(
+    { MANAGER_BACKEND: 'access', MANAGER_ADMIN_URL: 'https://admin.example', MANAGER_ADMIN_CLIENT_ID_FILE: 'id.txt', MANAGER_ADMIN_CLIENT_SECRET_FILE: 'secret.txt' },
+    { readFile, fetchImpl },
+  );
+  assert.ok(!backend.label.includes(CLIENT_ID) && !backend.label.includes(CLIENT_SECRET));
+
+  const ownerToken = 'frontend-check-owner-token';
+  const handle = createManagerHandler({ store: backend.store, ownerToken, origin: ORIGIN, host: HOST, backendLabel: backend.label });
+  const page = await (await handle(req('/'))).text();
+  assert.ok(!page.includes(CLIENT_ID) && !page.includes(CLIENT_SECRET));
+
+  const stateRes = await handle(req('/api/state', { headers: { 'x-owner-token': ownerToken } }));
+  const stateText = await stateRes.text();
+  assert.ok(!stateText.includes(CLIENT_ID) && !stateText.includes(CLIENT_SECRET));
+});
+
+test('P2.4-B2 createRemoteAdminStore: serviceCredentials headers vs. the dev-token Bearer header are mutually exclusive', async () => {
+  const seen = [];
+  const fetchImpl = async (url, init) => { seen.push({ ...init.headers }); return new Response('{}', { status: 200 }); };
+  await createRemoteAdminStore({ baseUrl: 'https://admin.example', token: 'dev-token-value', fetchImpl }).listUserStates();
+  assert.equal(seen[0].authorization, 'Bearer dev-token-value');
+  assert.ok(!('cf-access-client-id' in seen[0]));
+
+  await createRemoteAdminStore({ baseUrl: 'https://admin.example', serviceCredentials: { clientId: 'cid.access', clientSecret: 'csecret' }, fetchImpl }).listUserStates();
+  assert.equal(seen[1]['cf-access-client-id'], 'cid.access');
+  assert.equal(seen[1]['cf-access-client-secret'], 'csecret');
+  assert.ok(!('authorization' in seen[1]));
 });

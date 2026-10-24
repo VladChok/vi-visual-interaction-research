@@ -97,7 +97,7 @@ The Access Manager can now act on the Durable Objects through a separate **Admin
 - **Storage modes** (`manager/backend.mjs`, chosen explicitly): `MANAGER_BACKEND=local` (default — the existing `.local-dev` JSON store, unchanged) or `MANAGER_BACKEND=do` with `MANAGER_ADMIN_URL` (plain http only for loopback) and `MANAGER_ADMIN_TOKEN_FILE` (a file outside the repo). `manager/remoteStore.mjs` implements the Manager's store interface over the Admin API. The page shows which storage it is acting on.
 - **Admin API**: `GET|POST /admin/users`, `GET /admin/users/:id`, `POST /admin/users/:id/{revoke-key,revoke-session,reset-device,replace-key,status}`. Raw keys appear only in the create and replace-key responses. Every response is an allow-listed projection — no digests, tokens or internal session/device ids. Unauthenticated requests get the same 401 on every path.
 - **Registry**: `AccessRegistry` (SQLite DO owned by the Admin Worker, single object `registry`) lists users (`userId`, label, `pending|ready`) and keeps an audit trail. It stores no secrets and makes no access decisions; the gateway never reads it. Creation is registry-first, so a half-finished create stays visible as `pending`. `AccessUser` stays owned by the gateway Worker; the Admin Worker binds it via `script_name`.
-- **Admin auth** (`worker/admin/auth.mjs`, `ADMIN_AUTH_MODE`): `dev-token` (local) = Bearer token ≥ 32 chars compared in constant time, accepted only for loopback hosts and requests without an `Origin`. `cloudflare-access` is the production boundary (Service Auth token + `Cf-Access-Jwt-Assertion` verification + HMAC request signing) and currently denies everything. No mode → 503.
+- **Admin auth** (`worker/admin/auth.mjs`, `ADMIN_AUTH_MODE`): `dev-token` (local) = Bearer token ≥ 32 chars compared in constant time, accepted only for loopback hosts and requests without an `Origin`. `cloudflare-access` is the production boundary — implemented in P2.4-B2, see below. No mode → 503.
 - **Manager state** (both modes): `GET /api/state` and the create/status responses are allow-listed too. Before P2.3 the local mode returned `device.deviceId` and `session.sessionId`, which in the local store are the device and session cookie values; they are no longer exposed. New column: **Last login**.
 - **Shared local state**: two separate `wrangler dev` processes do NOT share the Durable Objects — JS RPC from the Admin Worker to an `AccessUser` in another dev session never reached the object. Cloudflare documents DO bindings via `script_name` within one dev command, where only the primary Worker gets a port. So `npm run dev:access-cf -- --admin-token-file <path outside the repo>` (`scripts/serve-access-cf-local.mjs`) runs both Workers in one Wrangler local runtime and exposes the gateway on `127.0.0.1:8787` and the Admin Worker on `127.0.0.1:8788` (no `/cdn-cgi/` Local Explorer). Then start a second Manager, e.g. `MANAGER_PORT=4177 MANAGER_BACKEND=do MANAGER_ADMIN_URL=http://127.0.0.1:8788 MANAGER_ADMIN_TOKEN_FILE=<same file> npm run manager`.
 - **Tests**: `npm run test:admin` (`tests/access-v2-admin.test.mjs`, also in `npm test`). A live run on the launcher (Manager → Admin Worker → DO → Atlas login → assets → revoke via Manager → immediate denial) passed on 2026-10-24.
@@ -114,6 +114,73 @@ Security hardening against unlimited request-body reads, found in the P2.4-A aud
 - **No logging of request bodies or the owner token** in any of the above paths; error paths still only log generic error objects, never body content.
 - **Tests**: `tests/access-v2-gateway.test.mjs`, `tests/access-v2-admin.test.mjs` and `tests/manager.test.mjs` each gained P2.4-B1-prefixed regression tests — oversized body → 413 (gateway, admin, Manager), a chunked body with no `Content-Length` and a body whose declared `Content-Length` understates the real size are both still bounded and the stream is cancelled rather than drained, a malformed-JSON admin body → 400, an unauthorized admin request never reads the body, a mismatched Manager Host is rejected before any byte is read, a missing-Origin Manager `POST` is rejected, and Manager API responses carry the new headers. One existing gateway test's expectation changed from `401` to `413` for a 5000-byte unauthenticated login body, since that is the behavior this pass intentionally fixes.
 
+## P2.4-B2 — Cloudflare Access production authenticator (local only)
+
+Closes audit finding H-01: `cloudflareAccessAuthenticator()` in `worker/admin/auth.mjs` was a permanent stub that denied every request. It is now a real Cloudflare Access Service Auth verifier. No Cloudflare resource was created and no real Cloudflare credential or JWT was used anywhere in building or testing this — see **Policy contract (not yet created)** below for what still has to be set up by hand before this mode can be turned on against the real service.
+
+### How the production path works
+
+The Manager (`manager/remoteStore.mjs`) authenticates to **Cloudflare's edge**, not to the Admin Worker directly: it sends `CF-Access-Client-Id` / `CF-Access-Client-Secret` headers (the Service Auth credentials of a dedicated service token). Only once Cloudflare's edge accepts those against the Access application's Service Auth policy does it attach a signed `Cf-Access-Jwt-Assertion` header and forward the request on to the Admin Worker — which is the only thing `worker/admin/auth.mjs` ever inspects. The Admin Worker never sees, and does not need, the Client Secret.
+
+### JWT verification (`worker/admin/auth.mjs`)
+
+Uses [`jose`](https://github.com/panva/jose) (see **Dependency** below) rather than hand-rolled JWT crypto. For every request:
+
+1. Only the `Cf-Access-Jwt-Assertion` **header** is read — never a query string, never a cookie. Its mere presence proves nothing by itself.
+2. `jose.jwtVerify()` checks, in one call: the RSA signature against the matching JWKS key, `algorithms: ['RS256']` (nothing else is ever accepted — no `none`, no `HS256` confusion), `issuer` (exact match against the configured team domain), `audience` (exact match against the configured AUD tag), `exp`, `nbf` (if present) and a 60-second `clockTolerance`.
+3. Extra, explicit checks beyond what `jwtVerify` does on its own: `protectedHeader.alg === 'RS256'` (belt-and-suspenders), `iat` is a finite number and not in the future beyond the same tolerance.
+4. **Service identity**: this Worker exists only for the Manager's service token, never for an interactively-authenticated human. Cloudflare's documented field for a service token's identity is `common_name` (equal to the token's Client ID); `sub` is checked too (service-token JWTs carry the same Client ID there) — neither is trusted alone, both must equal the configured `ADMIN_ACCESS_SERVICE_CLIENT_ID`. An ordinary user JWT, even with the exact right audience, has no matching `common_name` and is rejected.
+5. Any failure — bad signature, wrong `iss`/`aud`, expired, not-yet-valid, unknown `kid`, unreachable JWKS, wrong identity, malformed token — collapses to the same `false` from `authenticate()`. Nothing about which check failed, or the token's own content, is ever surfaced; `handleAdminRequest()` turns it into a generic `401`.
+
+### JWKS (rotation, caching, SSRF)
+
+The JWKS URL is `https://<ADMIN_ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` — built **only** from the trusted, operator-supplied `ADMIN_ACCESS_TEAM_DOMAIN` config value, never from the JWT's own `iss` or any other request-controlled value, which is what rules out SSRF via a forged issuer. Fetching, caching and rotation are handled by `jose.createRemoteJWKSet()`: an unrecognized `kid` (e.g. after Cloudflare rotates its signing keys) triggers a refetch automatically — bounded by a cooldown (default 30s) so a flood of bad `kid`s cannot turn into a JWKS request flood — and the fetch itself has a timeout (default 5s). A JWKS that cannot be fetched at all makes verification throw, caught and turned into `false` — fail closed, never "treat as valid because we couldn't check."
+
+### Config (`ADMIN_AUTH_MODE=cloudflare-access`)
+
+| Var | Purpose |
+|---|---|
+| `ADMIN_ACCESS_TEAM_DOMAIN` | e.g. `<team>.cloudflareaccess.com` — trusted, operator-supplied; both the JWT `iss` and the JWKS URL derive from it |
+| `ADMIN_ACCESS_AUD` | the Access application's AUD tag (64 lowercase hex chars) |
+| `ADMIN_ACCESS_SERVICE_CLIENT_ID` | the Manager's service token Client ID (`<id>.access`), checked against `common_name`/`sub` |
+
+Missing or malformed values for any of the three fail closed at authenticator construction (`admin_auth_unconfigured` → `503`), the same as an unset or unknown `ADMIN_AUTH_MODE` — a half-configured production mode never silently falls back to a bare `401` that would suggest the mode itself is working.
+
+### dev-token is now explicitly barred from a production configuration
+
+`createAdminAuthenticator()` refuses to build a `dev-token` authenticator at all — fail closed, before any request is seen — when `ADMIN_ENV` is explicitly `"production"`. This is a separate, explicit, trusted config flag: the existing per-request loopback-host + no-`Origin` check inside `dev-token` mode is still there as defense in depth, but it is no longer the *only* thing standing between `dev-token` and a production deployment.
+
+### Manager backend (`manager/backend.mjs`, `manager/remoteStore.mjs`)
+
+New explicit `MANAGER_BACKEND=access` mode, alongside the unchanged `local` (default) and `do` (dev-token) modes:
+
+| Var | Purpose |
+|---|---|
+| `MANAGER_ADMIN_URL` | must be `https://` — **no loopback exception** in this mode, unlike `do` |
+| `MANAGER_ADMIN_CLIENT_ID_FILE` | file outside the repo holding the service token Client ID |
+| `MANAGER_ADMIN_CLIENT_SECRET_FILE` | file outside the repo holding the service token Client Secret |
+
+Both credential files follow the same rule as the existing `MANAGER_ADMIN_TOKEN_FILE`: never a CLI argument, never embedded in the page, never logged, read once at startup. `createRemoteAdminStore()` now accepts either `token` (dev-token Bearer header) or `serviceCredentials: { clientId, clientSecret }` (the two `CF-Access-*` headers) — exactly one per instance, picked by `resolveManagerBackend()` — so the dev-token Bearer header and the Access service-token headers are mutually exclusive on the wire, and the browser-facing Manager page and every `/api/*` response are unaffected: the existing owner-token + Host + Origin defense for the *browser → Manager* leg is untouched, and the Cloudflare Access credentials never flow anywhere except the single outbound call to the configured HTTPS Admin endpoint.
+
+### Dependency: `jose@6.2.13`
+
+Added as a pinned, exact-version runtime dependency (`package.json`/`package-lock.json`). Rationale: JWT/JWKS signature verification is exactly the kind of cryptographic code this project's own conventions (and this ticket) say not to hand-roll when a vetted library exists. `jose` is zero-dependency, built on the standard Web Crypto API (so it runs unchanged on Cloudflare Workers and under local Node ≥ 19), and is the library used in Cloudflare's own published Access JWT verification examples. `npm audit` after adding it still reports exactly the same 3 pre-existing findings, all transitive through `wrangler`/`miniflare`/`undici` in the dev toolchain (see **Known limitations**) — `jose` itself introduces none.
+
+### Policy contract (not yet created)
+
+No Cloudflare Access application, Service Auth policy or service token was created. Whoever wires this up for real needs, on the Cloudflare dashboard, an application that is:
+
+- a **separate** Access application in front of the Admin Worker's route (never the same application as any end-user-facing Atlas route);
+- gated by a **Service Auth policy** that allows **only** the one service token minted for this Manager instance — by its Client ID, not by a broader group/email rule;
+- **no public "Allow" policy** of any kind on this application (no email domain, no "everyone", no bypass rule);
+- `workers_dev` disabled and preview URLs disabled for the Admin Worker itself (already true in `wrangler.admin.jsonc`, unrelated to Access but load-bearing for the same "no accidental public surface" goal).
+
+This repo must not assume a dashboard already matches this contract — `ADMIN_ACCESS_TEAM_DOMAIN`/`AUD`/`SERVICE_CLIENT_ID` are operator-supplied precisely because that configuration lives outside the repo and outside this change.
+
+### Tests
+
+`tests/access-v2-admin-auth.test.mjs` (new, also in `npm test` via `npm run test:admin-auth`): a locally-generated RSA key pair and a fake JWKS endpoint (injected `fetchImpl`, never real network) exercise every one of the 20 P2.4-B2 scenarios — correct JWT accepted; missing JWT, bad signature, wrong issuer/audience, expired, future-`nbf`, unsupported algorithm, unknown `kid`, unreachable JWKS, wrong/forged service identity and an ordinary user JWT all rejected; signing-key rotation picks up a brand-new key via the automatic kid-miss refetch without restarting anything; missing/malformed production config and `dev-token` in a `production` config both fail closed at construction; the existing `dev-token` mode still authenticates correctly; and an unauthorized `cloudflare-access` request is proven to never reach `route()` (a fake Durable Object namespace throws if touched at all). `tests/manager.test.mjs` gained the Manager-side half: `access` mode sends the two `CF-Access-*` headers (never the dev-token Bearer header) only to the configured HTTPS endpoint, rejects a non-HTTPS URL or missing/malformed credential files, and the credentials never appear in the Manager's page, any `/api/*` response, or the backend label. One existing test (`tests/access-v2-admin.test.mjs` test 12) had its `cloudflare-access` expectation corrected from the old stub's hardcoded `401` to the now-correct `503` for a config missing `ADMIN_ACCESS_*`, plus a new assertion that a *fully configured* `cloudflare-access` mode answers `401` to a request with no JWT at all.
+
 ## QA status (Access Manager UI)
 
 Below 760px the user table switches to one card per user (column name shown per field, statuses as color + text, actions stacked full-width); the desktop table is unchanged.
@@ -128,7 +195,7 @@ Below 760px the user table switches to one card per user (column name shown per 
 ## Known limitations
 
 - No real Cloudflare resource exists. The Durable Objects (P2.1), the gateway (P2.2) and the Admin Worker (P2.3) run only in the local Wrangler runtime; `worker/v2/store.doStub.mjs` is the older interface sketch they supersede.
-- Production Cloudflare Access is not configured: no Access application, service token or JWT verification exists; the `cloudflare-access` admin mode denies every request until it is built and reviewed.
+- Production Cloudflare Access is not configured: as of P2.4-B2 the `cloudflare-access` admin mode fully verifies a Service Auth JWT (signature, `iss`/`aud`/`exp`/`nbf`/`iat`, algorithm, service identity) against a configured team's JWKS, but no real Access application, Service Auth policy or service token exists anywhere — see **Policy contract (not yet created)** under P2.4-B2 for exactly what still needs to be set up by hand, and on which Cloudflare dashboard, before this mode can be turned on for real.
 - No production rate limiting yet — neither on the gateway login (the local gate's in-memory limiter is not used there; brute force is bounded by the 256-bit key secret) nor on the Admin API. Planned with P2.4.
 - Independent mobile QA of the Access Manager (BROWSER / OBSERVER) is still pending — see the QA status table.
 - Shared local state needs the single-runtime launcher (`npm run dev:access-cf`); two separate `wrangler dev` sessions do not share the Durable Objects. The launcher's state and secrets are temporary: users created there disappear when it stops. If it is killed instead of stopped with Ctrl+C, delete the admin token file by hand.
