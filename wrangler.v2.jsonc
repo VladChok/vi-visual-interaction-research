@@ -1,0 +1,33 @@
+// VI Access v0.2 — Worker + Static Assets + SQLite Durable Objects.
+// LOCAL USE ONLY in P2.2 (`npm run dev:worker-cf`, tests/access-v2-gateway.test.mjs):
+// no account_id, no routes, no remote bindings, never deployed. The older
+// v0.1 stub in wrangler.toml is left untouched.
+//
+// ROUTING_SECRET is a secret, never written here: locally it comes from an
+// env file passed to `wrangler dev --env-file` (kept outside the repo) or
+// from the test harness.
+{
+  "name": "vi-atlas-access-v2",
+  "main": "./worker/v2/entry.mjs",
+  "compatibility_date": "2026-10-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    // Built Atlas only (`npm run build`); contains no worker source,
+    // secrets, local stores or config.
+    "directory": "./.site-dist",
+    "binding": "ASSETS",
+    // The Worker runs for EVERY request, so no asset is ever served
+    // before the session check.
+    "run_worker_first": true
+  },
+  // SQLite-backed Durable Object class. `exports` is the current
+  // declarative replacement for the legacy `migrations` array
+  // (`new_sqlite_classes`); the two are mutually exclusive.
+  "exports": {
+    "AccessUser": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ACCESS_USER", "class_name": "AccessUser" }]
+  }
+}

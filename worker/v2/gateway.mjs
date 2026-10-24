@@ -1,0 +1,160 @@
+// VI Access v0.2 — Cloudflare auth gateway in front of Workers Static Assets.
+// Same route table and semantics as the local handler (worker/v2/handler.mjs,
+// still used by scripts/serve-worker-v2.mjs), backed by the AccessUser
+// Durable Objects through worker/v2/doStore.mjs.
+//
+//   PUBLIC            GET|HEAD /login         login page (inline, no assets)
+//   PUBLIC            POST     /auth/login    claim or repeat login
+//   SESSION REQUIRED  POST     /auth/logout
+//   SESSION REQUIRED  GET|HEAD everything else → env.ASSETS.fetch()
+//   anything else     405
+//
+// env.ASSETS.fetch() is reached from exactly one place, only after the
+// session validated in its Durable Object. Every response leaves through
+// withSecurityHeaders() with `Cache-Control: private, no-store`. Any storage
+// or configuration failure becomes a generic 503 — never assets.
+import { loginPageHtml } from '../loginPage.mjs';
+import { parseCookie } from './cookies.mjs';
+import { createDurableObjectStore } from './doStore.mjs';
+
+export const SESSION_COOKIE = '__Host-vi2_session';
+export const DEVICE_COOKIE = '__Host-vi2_device';
+const DEVICE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365; // dev default, OPEN decision 10.3
+const MAX_LOGIN_BODY_BYTES = 4096;
+
+// `__Host-` requires Secure, Path=/ and no Domain: the cookie cannot be set or
+// shadowed by a subdomain or an insecure response (session fixation guard).
+// Path=/ is the gate's whole scope — every Atlas path needs the session.
+function cookie(name, value, maxAgeSeconds) {
+  return `${name}=${value}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}`;
+}
+
+export async function handleGatewayRequest(request, env) {
+  let response;
+  try {
+    response = await route(request, env);
+  } catch {
+    // Durable Object unavailable, binding or secret missing, SQLite or schema
+    // fault: deny without detail.
+    response = json({ error: 'unavailable' }, 503);
+  }
+  return withSecurityHeaders(request, response);
+}
+
+async function route(request, env) {
+  const url = new URL(request.url);
+  const { pathname } = url;
+  const method = request.method;
+
+  if (pathname === '/login') {
+    if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed('GET, HEAD');
+    return new Response(loginPageHtml(), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+  }
+  if (pathname === '/auth/login') {
+    if (method !== 'POST') return methodNotAllowed('POST');
+    return login(request, env, url);
+  }
+  if (pathname === '/auth/logout') {
+    if (method !== 'POST') return methodNotAllowed('POST');
+    return logout(request, env, url);
+  }
+  if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed('GET, HEAD');
+
+  const store = createDurableObjectStore(env);
+  const sessionToken = parseCookie(request.headers.get('cookie'), SESSION_COOKIE);
+  const session = sessionToken ? await store.validateSession(sessionToken) : null;
+  if (!session) return unauthorized(request, Boolean(sessionToken));
+  return env.ASSETS.fetch(request);
+}
+
+async function login(request, env, url) {
+  if (!isSameOrigin(request, url)) return json({ error: 'forbidden' }, 403);
+  const store = createDurableObjectStore(env);
+  const rawKey = await readKeyFromBody(request);
+  if (!rawKey) return invalidKey();
+
+  const deviceToken = parseCookie(request.headers.get('cookie'), DEVICE_COOKIE);
+  const result = await store.authenticate(rawKey, deviceToken);
+  if (!result.ok) return invalidKey();
+
+  // A fresh session token is always minted by the object; any session cookie
+  // the client already had is ignored (no fixation).
+  const maxAge = Math.max(1, Math.round((Date.parse(result.expiresAt) - Date.now()) / 1000));
+  const response = new Response(null, { status: 302, headers: { location: new URL('/', url.origin).toString() } });
+  response.headers.append('set-cookie', cookie(SESSION_COOKIE, result.sessionToken, maxAge));
+  response.headers.append('set-cookie', cookie(DEVICE_COOKIE, result.deviceToken, DEVICE_MAX_AGE_SECONDS));
+  return response;
+}
+
+async function logout(request, env, url) {
+  if (!isSameOrigin(request, url)) return json({ error: 'forbidden' }, 403);
+  const store = createDurableObjectStore(env);
+  const sessionToken = parseCookie(request.headers.get('cookie'), SESSION_COOKIE);
+  const session = sessionToken ? await store.validateSession(sessionToken) : null;
+  if (!session) return unauthorized(request, Boolean(sessionToken));
+  await store.logout(sessionToken);
+  const response = new Response(null, { status: 302, headers: { location: new URL('/login', url.origin).toString() } });
+  response.headers.append('set-cookie', cookie(SESSION_COOKIE, '', 0));
+  return response;
+}
+
+function isSameOrigin(request, url) {
+  return request.headers.get('origin') === url.origin;
+}
+
+async function readKeyFromBody(request) {
+  const declared = Number(request.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > MAX_LOGIN_BODY_BYTES) return '';
+  try {
+    const text = await request.text();
+    if (text.length > MAX_LOGIN_BODY_BYTES) return '';
+    const contentType = request.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const body = JSON.parse(text);
+      return typeof body?.key === 'string' ? body.key : '';
+    }
+    if (contentType.includes('application/x-www-form-urlencoded')) {
+      return new URLSearchParams(text).get('key') ?? '';
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+// Deliberately identical for unknown user, bad tag, wrong secret, revoked,
+// expired, disabled and device mismatch — no oracle on which check failed.
+function invalidKey() {
+  return json({ error: 'invalid_key' }, 401);
+}
+
+function unauthorized(request, hadSessionCookie) {
+  const accept = request.headers.get('accept') || '';
+  const response = (request.method === 'GET' || request.method === 'HEAD') && accept.includes('text/html')
+    ? new Response(null, { status: 302, headers: { location: new URL('/login', request.url).toString() } })
+    : json({ error: 'unauthorized' }, 401);
+  if (hadSessionCookie) response.headers.append('set-cookie', cookie(SESSION_COOKIE, '', 0));
+  return response;
+}
+
+function methodNotAllowed(allow) {
+  const response = json({ error: 'method_not_allowed' }, 405);
+  response.headers.set('allow', allow);
+  return response;
+}
+
+function json(body, status) {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+
+function withSecurityHeaders(request, response) {
+  const secured = new Response(request.method === 'HEAD' ? null : response.body, response);
+  secured.headers.set('cache-control', 'private, no-store');
+  secured.headers.set('pragma', 'no-cache');
+  secured.headers.append('vary', 'Cookie');
+  secured.headers.set('x-content-type-options', 'nosniff');
+  secured.headers.set('referrer-policy', 'no-referrer');
+  secured.headers.set('x-robots-tag', 'noindex, nofollow');
+  secured.headers.set('content-security-policy', "frame-ancestors 'none'");
+  return secured;
+}

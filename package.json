@@ -10,8 +10,10 @@
     "dev:worker-v2": "node scripts/serve-worker-v2.mjs",
     "keys": "node scripts/manage-keys.mjs",
     "manager": "node manager/server.mjs",
-    "test": "node scripts/validate.mjs && node --test tests/site.test.mjs && node --test tests/worker.test.mjs && node --test tests/access-v2.test.mjs && node --test tests/manager.test.mjs && node --test tests/access-v2-do.test.mjs",
-    "test:do": "node --test tests/access-v2-do.test.mjs"
+    "dev:worker-cf": "node scripts/build-site.mjs && wrangler dev --config wrangler.v2.jsonc --local --ip 127.0.0.1 --port 8787",
+    "test": "node scripts/validate.mjs && node --test tests/site.test.mjs && node --test tests/worker.test.mjs && node --test tests/access-v2.test.mjs && node --test tests/manager.test.mjs && node --test tests/access-v2-do.test.mjs && node --test tests/access-v2-gateway.test.mjs",
+    "test:do": "node --test tests/access-v2-do.test.mjs",
+    "test:gateway": "node --test tests/access-v2-gateway.test.mjs"
   },
   "engines": {
     "node": ">=18"

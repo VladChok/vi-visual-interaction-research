@@ -79,6 +79,17 @@ No public admin route exists. Every request is checked against the expected `Hos
 - **Fail closed**: schema mismatch, broken invariants (e.g. two live keys), missing config or any storage error reject with a generic `storage_unavailable`.
 - **Tests**: `npm run test:do` (also part of `npm test`) runs `tests/access-v2-do.test.mjs` in Wrangler's local runtime (`createTestHarness`, Miniflare/workerd) with a fake routing secret. Test-only files: `tests/do/worker.mjs`, `tests/do/wrangler.test.jsonc`. Requires Node ≥ 22 (Wrangler 4).
 
+## P2.2 — Auth gateway on Workers + Static Assets (local only)
+
+`worker/v2/entry.mjs` (config: `wrangler.v2.jsonc`) runs the gateway `worker/v2/gateway.mjs` in front of Static Assets (`.site-dist`, binding `ASSETS`, `run_worker_first: true`) and exports the P2.1 `AccessUser` class (binding `ACCESS_USER`, SQLite via `exports`). `worker/v2/doStore.mjs` routes each key or session token to its user's object: the HMAC tag must verify under `ROUTING_SECRET` before any object is contacted; the secret is checked inside the object. The local gate (`worker/v2/handler.mjs`, port 4175) and Manager are unchanged. `wrangler.toml` (v0.1 stub) is untouched.
+
+- **Routes**: `GET|HEAD /login` and `POST /auth/login` are public; `POST /auth/logout` needs a session; every other path is `GET|HEAD` with a session only; anything else is 405. `/auth/login` and `/auth/logout` require a same-origin `Origin` header. Keys are read from the POST body only (max 4 KB).
+- **Cookies**: `__Host-vi2_session` / `__Host-vi2_device`, `HttpOnly; Secure; SameSite=Strict; Path=/`, no `Domain`. The `__Host-` prefix forces Secure + `Path=/` and blocks subdomain-planted cookies; `Path=/` is the gate's whole scope. Logout clears the session cookie with `Max-Age=0`; a fresh session token is minted on every login (no fixation).
+- **Headers on every response** (200/302/304/307/401/403/404/405/503): `Cache-Control: private, no-store`, `Pragma: no-cache`, `Vary: Cookie`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow`, `Content-Security-Policy: frame-ancestors 'none'`.
+- **Fail closed**: missing binding or routing secret, Durable Object errors, SQLite/schema faults → `503 {"error":"unavailable"}`, assets never fetched.
+- **Run locally**: `npm run dev:worker-cf` → `http://127.0.0.1:8787` (`--local`, loopback only). It needs `ROUTING_SECRET` (≥ 32 chars) from an env file outside the repo, e.g. `npx wrangler dev --config wrangler.v2.jsonc --local --ip 127.0.0.1 --port 8787 --env-file <path>`. Users can only be created by the P2.3 Manager integration, so for now the local URL shows the login page and denials.
+- **Tests**: `npm run test:gateway` (`tests/access-v2-gateway.test.mjs`, also in `npm test`) drives requests through the full local server path, so it also proves `run_worker_first` (verified: flipping it to `false` makes the suite fail).
+
 ## QA status (Access Manager UI)
 
 Below 760px the user table switches to one card per user (column name shown per field, statuses as color + text, actions stacked full-width); the desktop table is unchanged.
@@ -92,9 +103,15 @@ Below 760px the user table switches to one card per user (column name shown per 
 
 ## Known limitations
 
-- No real Cloudflare resource exists. The Durable Object (P2.1) is tested only in the local Wrangler runtime and has no production integration yet — not wired into the gate (P2.2) or the Manager (P2.3); `worker/v2/store.doStub.mjs` is the older interface sketch it supersedes.
-- Node: the local servers still run on Node ≥ 18 (`engines`), but Wrangler 4.152.0 requires Node ≥ 22, so `npm test` / `npm run test:do` need Node ≥ 22 (verified on Node 24.19.0).
-- OS: Wrangler's README states it is "only supported on macOS 13.5+, Windows 11, and Linux distros that support glib 2.35" (following `workerd`'s OS policy). P2.1 was developed and tested on Windows 10 Pro (build 19045), where all tests pass, but that platform is outside official support.
+- No real Cloudflare resource exists. The Durable Object (P2.1) and the gateway (P2.2) run only in the local Wrangler runtime; `worker/v2/store.doStub.mjs` is the older interface sketch they supersede.
+- No Admin Worker and no Manager integration yet (P2.3): users and keys for the Durable Object can be created only from test code, not from the Access Manager.
+- End-to-end login through the real `wrangler dev` gateway (`npm run dev:worker-cf`) has not been completed: with no way to create users there, the manual smoke check covered only the login page, denials, no-store headers and a rejected key. Claim, session and asset access are proven by the local test harness (`tests/access-v2-gateway.test.mjs`), which runs the same Worker, assets and Durable Object config.
+- No login rate limiting on the Cloudflare gateway yet (the local gate's in-memory limiter is not used there); brute force is bounded by the 256-bit key secret. A Rate Limiting binding is planned with P2.4.
+- `wrangler dev` (not the tests, not a deployed Worker) also serves Miniflare's Local Explorer API at `/cdn-cgi/local/explorer/*` on the same loopback port, outside the gateway; it can inspect local Durable Object storage (digests only). Wrangler 4.152.0 has no flag to turn it off.
+- Static Assets' default `html_handling` answers `/index.html` with a 307 to `/` — after the gate, so only for valid sessions.
+- Windows: `wrangler dev --persist-to` under a very long path fails with `SQLITE_CANTOPEN` (path length limit); the default `.wrangler/state` (git-ignored) works.
+- Node: the local servers still run on Node ≥ 18 (`engines`), but Wrangler 4.152.0 requires Node ≥ 22, so `npm test`, `npm run test:do`, `npm run test:gateway` and `npm run dev:worker-cf` need Node ≥ 22 (verified on Node 24.19.0).
+- OS: Wrangler's README states it is "only supported on macOS 13.5+, Windows 11, and Linux distros that support glib 2.35" (following `workerd`'s OS policy). P2.1 and P2.2 were developed and tested on Windows 10 Pro (build 19045), where all tests pass, but that platform is outside official support.
 - `npm audit` (2026-10-24): 3 findings, all in the local dev toolchain — `undici` 7.0.0–7.30.0 bundled via `miniflare` (high; GHSA-4qv8-2p9j-2685, GHSA-f72v-6w45-q472, GHSA-xjj6-f33q-929c), reported transitively as moderate on `miniflare` and `wrangler`. None of it ships in Worker code. npm's only suggested fix is downgrading to `wrangler@4.35.0`, which was not applied.
 - The file-backed store (`createFileBackend`) used by the local dev server and Manager is a single JSON file with no distributed consistency properties — fine for one local OWNER, not representative of a real DO deployment.
 - The Manager's owner token is per-process-start and not rotatable without restarting it.
