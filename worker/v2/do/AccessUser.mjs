@@ -323,11 +323,13 @@ export class AccessUser extends DurableObject {
       const session = user.active_session_id
         ? this.sql.exec('SELECT * FROM session WHERE session_id = ?', user.active_session_id).toArray()[0]
         : null;
+      const lastLogin = this.sql.exec('SELECT MAX(created_at) AS at FROM session').toArray()[0].at;
       return {
         user: publicUser(user),
         keys,
         device: device ? { deviceId: device.device_id, boundAt: toIso(device.bound_at), deviceKind: 'opaque_cookie' } : null,
         session: session ? publicSession(session) : null,
+        lastLoginAt: toIso(lastLogin),
       };
     }));
   }

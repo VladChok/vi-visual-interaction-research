@@ -7,7 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomToken } from '../worker/auth.mjs';
-import { createDomainStore, createFileBackend } from '../worker/v2/store.mjs';
+import { resolveManagerBackend } from './backend.mjs';
 import { createManagerHandler } from './handler.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -17,9 +17,13 @@ const origin = `http://${HOST}:${PORT}`;
 const hostHeader = `${HOST}:${PORT}`;
 const ownerToken = randomToken(24);
 
+// Storage backend is explicit (manager/backend.mjs): local JSON store unless
+// MANAGER_BACKEND=do points it at the Admin Worker.
 const storeFile = path.join(root, '.local-dev', 'access-v2-store.local.json');
-const store = createDomainStore(createFileBackend(storeFile));
-const handleManagerRequest = createManagerHandler({ store, ownerToken, origin, host: hostHeader });
+const backend = resolveManagerBackend(process.env, { localStoreFile: storeFile });
+const handleManagerRequest = createManagerHandler({
+  store: backend.store, ownerToken, origin, host: hostHeader, backendLabel: backend.label,
+});
 
 function applyHeaders(nodeRes, headers) {
   const map = new Map();
@@ -62,6 +66,7 @@ const server = http.createServer(async (nodeReq, nodeRes) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`VI Access Manager (local, owner-only): ${origin}/`);
+  console.log(`Storage: ${backend.label}`);
   console.log(`Owner token (enter it on the login screen, never in the URL): ${ownerToken}`);
   console.log('This token is shown once at startup — restart the process to rotate it.');
 });

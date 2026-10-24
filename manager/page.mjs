@@ -3,7 +3,11 @@
 // status glyphs only (not a redefinition of VI MASTER):
 //   green = active/confirmed, yellow = unused/attention,
 //   red = revoked/destructive, blue = control/navigation, orange = edit/change.
-export function managerPageHtml() {
+const escapeText = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// backendLabel names the storage the Manager is acting on (local JSON store
+// or Durable Objects via the Admin Worker) — never a URL with credentials.
+export function managerPageHtml({ backendLabel = 'local JSON store' } = {}) {
   return `<!doctype html><html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>VI Access Manager</title><style>
 :root{--green:#3ecf6e;--yellow:#e0c23e;--red:#e05a4e;--blue:#4ea1e0;--orange:#e08a3e;--bg:#111;--panel:#1b1b1b;--line:#333;--text:#eee;--muted:#999}
 *{box-sizing:border-box}
@@ -50,6 +54,7 @@ thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);
 }
 </style></head><body>
 <h1>VI Access Manager · v0.2 (local)</h1>
+<p class="muted" id="backend">Storage: ${escapeText(backendLabel)}</p>
 <div class="panel" id="login-view">
   <form id="login-form" method="post" autocomplete="off">
     <label for="login-token">Owner token</label>
@@ -73,7 +78,7 @@ thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);
 </div>
 <div class="panel">
   <table role="table" aria-label="Users">
-    <thead role="rowgroup"><tr role="row"><th role="columnheader">Label</th><th role="columnheader">User</th><th role="columnheader">Key</th><th role="columnheader">Device</th><th role="columnheader">Session</th><th role="columnheader">Last seen</th><th role="columnheader">Actions</th></tr></thead>
+    <thead role="rowgroup"><tr role="row"><th role="columnheader">Label</th><th role="columnheader">User</th><th role="columnheader">Key</th><th role="columnheader">Device</th><th role="columnheader">Session</th><th role="columnheader">Last seen</th><th role="columnheader">Last login</th><th role="columnheader">Actions</th></tr></thead>
     <tbody id="rows" role="rowgroup"></tbody>
   </table>
   <p class="muted" id="empty" hidden>No users yet.</p>
@@ -168,6 +173,7 @@ async function refresh() {
       '<td role="cell" data-label="Device">' + (row.device ? dot('g') + 'claimed' : dot('y') + 'unclaimed') + '</td>' +
       '<td role="cell" data-label="Session">' + sessionBadge(row.session) + '</td>' +
       '<td role="cell" data-label="Last seen">' + (row.session ? new Date(row.session.lastSeenAt).toLocaleString() : '—') + '</td>' +
+      '<td role="cell" data-label="Last login">' + (row.lastLoginAt ? new Date(row.lastLoginAt).toLocaleString() : '—') + '</td>' +
       '<td role="cell" class="actions" data-label="Actions"></td>';
     const actions = tr.querySelector('.actions');
     actions.appendChild(actionButton('Revoke key', 'danger', () => act(row.user.userId, 'revoke-key')));

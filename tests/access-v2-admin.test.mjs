@@ -1,0 +1,436 @@
+// P2.3 — Admin Worker + Access Manager DO backend, end to end, in Wrangler's
+// LOCAL runtime: one createTestHarness server runs the Atlas gateway
+// (wrangler.v2.jsonc, owner of AccessUser) and the Admin Worker
+// (wrangler.admin.jsonc, binds AccessUser via script_name), so both act on the
+// same Durable Object state. No account, login, remote binding or deploy.
+// Every security check asserts status AND the absence of private data.
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createManagerHandler } from '../manager/handler.mjs';
+import { createRemoteAdminStore } from '../manager/remoteStore.mjs';
+import { resolveManagerBackend } from '../manager/backend.mjs';
+import { handleAdminRequest } from '../worker/admin/handler.mjs';
+
+// Local-only run: no usage metrics leave this machine.
+process.env.WRANGLER_SEND_METRICS = 'false';
+const { createTestHarness } = await import('wrangler');
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ADMIN_WORKER = 'vi-atlas-access-admin';
+const ATLAS = 'https://atlas.test';
+const ADMIN = 'http://127.0.0.1';
+// Unique, throwaway, test-only secrets for this run.
+const ADMIN_TOKEN = randomBytes(32).toString('base64url');
+const ROUTING_SECRET = randomBytes(32).toString('base64url');
+const SESSION = '__Host-vi2_session';
+const DEVICE = '__Host-vi2_device';
+const DIGEST_RE = /\b[0-9a-f]{64}\b/;
+
+let server;
+let gateway;
+let admin;
+let atlasSample; // a slice of real private Atlas content
+const seenSecrets = new Set([ADMIN_TOKEN, ROUTING_SECRET]);
+
+before(async () => {
+  server = createTestHarness({
+    root,
+    workers: [
+      { configPath: 'wrangler.v2.jsonc', secrets: { ROUTING_SECRET } },
+      { configPath: 'wrangler.admin.jsonc', vars: { ADMIN_AUTH_MODE: 'dev-token' }, secrets: { ADMIN_DEV_TOKEN: ADMIN_TOKEN } },
+    ],
+  });
+  await server.listen();
+  gateway = server.getWorker();
+  admin = server.getWorker(ADMIN_WORKER);
+  const css = fs.readFileSync(path.join(root, '.site-dist', 'style.css'), 'utf8');
+  atlasSample = css.slice(Math.floor(css.length / 2), Math.floor(css.length / 2) + 60);
+});
+
+after(async () => {
+  await server?.close();
+});
+
+// ---- helpers ---------------------------------------------------------------
+
+function adminFetch(p, { method = 'GET', body, token = ADMIN_TOKEN, headers = {}, base = ADMIN } = {}) {
+  return admin.fetch(base + p, {
+    method,
+    headers: {
+      ...(token ? { authorization: 'Bearer ' + token } : {}),
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...headers,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+async function adminJson(p, options) {
+  const res = await adminFetch(p, options);
+  const text = await res.text();
+  assertNoSecrets(text);
+  return { status: res.status, body: text ? JSON.parse(text) : null, text };
+}
+
+async function createUser(label = 'p23-test-' + randomBytes(3).toString('hex')) {
+  const res = await adminFetch('/admin/users', { method: 'POST', body: { label } });
+  assert.equal(res.status, 201);
+  const created = await res.json();
+  seenSecrets.add(created.rawKey);
+  return { userId: created.user.userId, label, rawKey: created.rawKey, created };
+}
+
+const userState = async (userId) => (await adminJson('/admin/users/' + userId)).body;
+
+function atlas(p, { cookie, method = 'GET', accept = 'text/html', headers = {} } = {}) {
+  return server.fetch(ATLAS + p, { method, redirect: 'manual', headers: { accept, ...(cookie ? { cookie } : {}), ...headers } });
+}
+
+async function login(rawKey, deviceCookie) {
+  const res = await server.fetch(ATLAS + '/auth/login', {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { origin: ATLAS, 'content-type': 'application/json', ...(deviceCookie ? { cookie: deviceCookie } : {}) },
+    body: JSON.stringify({ key: rawKey }),
+  });
+  const cookies = {};
+  for (const line of res.headers.getSetCookie()) {
+    const pair = line.split(';')[0];
+    const idx = pair.indexOf('=');
+    cookies[pair.slice(0, idx)] = pair.slice(idx + 1);
+  }
+  for (const value of Object.values(cookies)) if (value) seenSecrets.add(value);
+  return {
+    status: res.status,
+    cookie: cookies[SESSION] ? `${SESSION}=${cookies[SESSION]}; ${DEVICE}=${cookies[DEVICE]}` : null,
+    device: cookies[DEVICE] ? `${DEVICE}=${cookies[DEVICE]}` : null,
+  };
+}
+
+async function assertAtlasOpen(cookie) {
+  const res = await atlas('/style.css', { cookie });
+  assert.equal(res.status, 200);
+  assert.ok((await res.text()).includes(atlasSample));
+}
+
+async function assertAtlasClosed(cookie) {
+  const res = await atlas('/style.css', { cookie });
+  assert.ok([302, 401].includes(res.status), `expected a denial, got ${res.status}`);
+  const body = await res.text();
+  assert.ok(!body.includes(atlasSample));
+}
+
+function assertNoSecrets(text) {
+  for (const secret of seenSecrets) assert.ok(!text.includes(secret), 'a secret leaked into a response');
+  assert.doesNotMatch(text, DIGEST_RE, 'a digest leaked into a response');
+  assert.doesNotMatch(text, /vi2s\.[A-Za-z0-9_-]{22}\./, 'a session token leaked into a response');
+  assert.doesNotMatch(text, /"(activeSessionId|sessionId|deviceId|digest)"\s*:/, 'an internal id or digest field leaked');
+}
+
+// ---- 1–9: Admin Worker drives the same Durable Objects the gateway uses -----
+
+test('1. create user through the Admin Worker: raw key once, state without secrets', async () => {
+  const { userId, label, created } = await createUser();
+  assert.match(created.rawKey, /^vi2\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/);
+  assert.equal(created.key.status, 'unused');
+  assert.ok(!('digest' in created.key));
+
+  const state = await userState(userId);
+  assert.equal(state.user.label, label);
+  assert.equal(state.user.status, 'active');
+  assert.equal(state.keys[0].status, 'unused');
+  assert.equal(state.device, null);
+  assert.equal(state.session, null);
+  const list = await adminJson('/admin/users');
+  const row = list.body.users.find(u => u.user.userId === userId);
+  assert.equal(row.registryState, 'ready');
+  assert.ok(!list.text.includes(created.rawKey), 'the raw key is never shown again');
+
+  const again = await adminJson('/admin/users', { method: 'POST', body: { label: 'dup', requestId: 'fixed-request-id-1' } });
+  assert.equal(again.status, 201);
+  const retry = await adminJson('/admin/users', { method: 'POST', body: { label: 'dup', requestId: 'fixed-request-id-1' } });
+  assert.equal(retry.status, 409, 'a retried create never mints a second key');
+  assert.equal(retry.body.error, 'already_created');
+});
+
+test('2–3. the new key logs into Atlas, and the Admin Worker reads the same Durable Object state', async () => {
+  const { userId, rawKey } = await createUser();
+  const session = await login(rawKey);
+  assert.equal(session.status, 302);
+  await assertAtlasOpen(session.cookie);
+
+  const state = await userState(userId);
+  assert.equal(state.keys[0].status, 'claimed');
+  assert.equal(state.device.claimed, true);
+  assert.equal(state.session.status, 'active');
+  assert.ok(state.lastLoginAt);
+});
+
+test('4. revoke session via the Admin Worker denies assets immediately', async () => {
+  const { userId, rawKey } = await createUser();
+  const session = await login(rawKey);
+  await assertAtlasOpen(session.cookie);
+  assert.equal((await adminJson(`/admin/users/${userId}/revoke-session`, { method: 'POST', body: {} })).status, 200);
+  await assertAtlasClosed(session.cookie);
+  assert.equal((await userState(userId)).session, null);
+});
+
+test('5. revoke key blocks future login and ends the session', async () => {
+  const { userId, rawKey } = await createUser();
+  const session = await login(rawKey);
+  assert.equal((await adminJson(`/admin/users/${userId}/revoke-key`, { method: 'POST', body: {} })).status, 200);
+  await assertAtlasClosed(session.cookie);
+  assert.equal((await login(rawKey, session.device)).status, 401);
+  assert.equal((await userState(userId)).keys[0].status, 'revoked');
+  assert.equal((await adminJson(`/admin/users/${userId}/revoke-key`, { method: 'POST', body: {} })).status, 404);
+});
+
+test('6. reset device clears binding and session; exactly one new device can claim', async () => {
+  const { userId, rawKey } = await createUser();
+  const first = await login(rawKey);
+  assert.equal((await adminJson(`/admin/users/${userId}/reset-device`, { method: 'POST', body: {} })).status, 200);
+  await assertAtlasClosed(first.cookie);
+  const state = await userState(userId);
+  assert.equal(state.device, null);
+  assert.equal(state.session, null);
+  assert.equal(state.keys[0].status, 'unused');
+
+  const second = await login(rawKey);
+  assert.equal(second.status, 302);
+  await assertAtlasOpen(second.cookie);
+  assert.equal((await login(rawKey, first.device)).status, 401, 'the old device is no longer bound');
+});
+
+test('7. replace key invalidates the old key; a stale version is rejected', async () => {
+  const { userId, rawKey } = await createUser();
+  const session = await login(rawKey);
+  const replaced = await adminFetch(`/admin/users/${userId}/replace-key`, { method: 'POST', body: { expectedKeyVersion: 1 } });
+  assert.equal(replaced.status, 200);
+  const { rawKey: newKey } = await replaced.json();
+  seenSecrets.add(newKey);
+
+  await assertAtlasClosed(session.cookie);
+  assert.equal((await login(rawKey, session.device)).status, 401);
+  const fresh = await login(newKey, session.device);
+  assert.equal(fresh.status, 302);
+  await assertAtlasOpen(fresh.cookie);
+
+  const stale = await adminJson(`/admin/users/${userId}/replace-key`, { method: 'POST', body: { expectedKeyVersion: 1 } });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.error, 'version_conflict');
+  assert.ok(!stale.text.includes('rawKey'));
+});
+
+test('8–9. disable denies access; re-enable restores only the bound device, not the old session', async () => {
+  const { userId, rawKey } = await createUser();
+  const session = await login(rawKey);
+  const disabled = await adminJson(`/admin/users/${userId}/status`, { method: 'POST', body: { status: 'disabled' } });
+  assert.equal(disabled.body.user.status, 'disabled');
+  await assertAtlasClosed(session.cookie);
+  assert.equal((await login(rawKey, session.device)).status, 401);
+
+  await adminJson(`/admin/users/${userId}/status`, { method: 'POST', body: { status: 'active' } });
+  await assertAtlasClosed(session.cookie);
+  assert.equal((await login(rawKey)).status, 401, 'another device still cannot use the claimed key');
+  const back = await login(rawKey, session.device);
+  assert.equal(back.status, 302);
+  await assertAtlasOpen(back.cookie);
+  assert.equal((await adminJson(`/admin/users/${userId}/status`, { method: 'POST', body: { status: 'root' } })).status, 400);
+});
+
+// ---- 10: the Manager, through its DO adapter, end to end -------------------
+
+test('10. Manager (DO mode): create → Atlas login → revoke via Manager; state never carries secrets', async () => {
+  const ownerToken = randomBytes(24).toString('base64url');
+  seenSecrets.add(ownerToken);
+  const store = createRemoteAdminStore({ baseUrl: ADMIN, token: ADMIN_TOKEN, fetchImpl: (url, init) => admin.fetch(url, init) });
+  const manager = createManagerHandler({
+    store, ownerToken, origin: 'http://127.0.0.1:4176', host: '127.0.0.1:4176', backendLabel: 'Durable Objects via http://127.0.0.1:8788',
+  });
+  const call = (p, method = 'GET', body) => manager(new Request('http://127.0.0.1:4176' + p, {
+    method,
+    headers: {
+      host: '127.0.0.1:4176', 'x-owner-token': ownerToken,
+      ...(method === 'GET' ? {} : { origin: 'http://127.0.0.1:4176', 'content-type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }));
+
+  const page = await (await manager(new Request('http://127.0.0.1:4176/', { headers: { host: '127.0.0.1:4176' } }))).text();
+  assert.match(page, /Storage: Durable Objects via http:\/\/127\.0\.0\.1:8788/);
+  assertNoSecrets(page);
+
+  const created = await (await call('/api/users', 'POST', { label: 'manager-e2e' })).json();
+  seenSecrets.add(created.rawKey);
+  assert.match(created.rawKey, /^vi2\./);
+  const userId = created.user.userId;
+
+  const session = await login(created.rawKey);
+  await assertAtlasOpen(session.cookie);
+
+  const stateRes = await call('/api/state');
+  const stateText = await stateRes.text();
+  assertNoSecrets(stateText);
+  const row = JSON.parse(stateText).users.find(u => u.user.userId === userId);
+  assert.equal(row.user.label, 'manager-e2e');
+  assert.equal(row.keys[0].status, 'claimed');
+  assert.deepEqual(Object.keys(row.device), ['claimed', 'boundAt']);
+  assert.equal(row.session.status, 'active');
+  assert.ok(row.lastLoginAt);
+
+  assert.equal((await call(`/api/users/${userId}/revoke-session`, 'POST', {})).status, 200);
+  await assertAtlasClosed(session.cookie);
+  assert.equal((await call(`/api/users/${userId}/revoke-session`, 'POST', {})).status, 404);
+
+  const replaced = await (await call(`/api/users/${userId}/replace-key`, 'POST', {})).json();
+  seenSecrets.add(replaced.rawKey);
+  assert.equal((await login(created.rawKey, session.device)).status, 401);
+  assert.equal((await login(replaced.rawKey, session.device)).status, 302);
+  assertNoSecrets(await (await call('/api/state')).text());
+});
+
+// ---- 11–14: authentication and isolation ------------------------------------
+
+test('11. missing admin auth is denied on every path with no data', async () => {
+  const { userId, label } = await createUser();
+  for (const [p, method] of [
+    ['/admin/users', 'GET'], ['/admin/users', 'POST'], [`/admin/users/${userId}`, 'GET'],
+    [`/admin/users/${userId}/revoke-session`, 'POST'], ['/admin/nothing-here', 'GET'], ['/', 'GET'],
+  ]) {
+    const res = await adminFetch(p, { method, token: null, body: method === 'POST' ? { label: 'x' } : undefined });
+    assert.equal(res.status, 401, p);
+    const body = await res.text();
+    assert.equal(body, JSON.stringify({ error: 'unauthorized' }));
+    assert.ok(!body.includes(label) && !body.includes(userId));
+  }
+});
+
+test('12. invalid admin auth is denied: wrong token, wrong carrier, browser origin, non-loopback host, no/unknown mode', async () => {
+  const { label } = await createUser();
+  const attempts = [
+    { token: randomBytes(32).toString('base64url') },
+    { token: ADMIN_TOKEN.slice(0, -1) + (ADMIN_TOKEN.endsWith('A') ? 'B' : 'A') },
+    { token: null, headers: { authorization: 'bearer ' + ADMIN_TOKEN } },
+    { token: null, headers: { authorization: 'Basic ' + Buffer.from('owner:' + ADMIN_TOKEN).toString('base64') } },
+    { token: null, headers: { 'x-admin-token': ADMIN_TOKEN } },
+    { token: null, path: '/admin/users?token=' + ADMIN_TOKEN },
+    { headers: { origin: 'http://127.0.0.1:4176' } },
+    { base: 'http://atlas-admin.example' },
+  ];
+  for (const attempt of attempts) {
+    const res = await adminFetch(attempt.path ?? '/admin/users', attempt);
+    assert.equal(res.status, 401);
+    const body = await res.text();
+    assert.ok(!body.includes(label));
+  }
+
+  // Mode boundary, exercised directly: unset → 503, production mode not built yet → 401.
+  const fakeEnv = (mode) => ({ ADMIN_AUTH_MODE: mode, ADMIN_DEV_TOKEN: ADMIN_TOKEN, ACCESS_USER: {}, ACCESS_REGISTRY: {} });
+  const request = () => new Request(ADMIN + '/admin/users', { headers: { authorization: 'Bearer ' + ADMIN_TOKEN } });
+  assert.equal((await handleAdminRequest(request(), fakeEnv(undefined))).status, 503);
+  assert.equal((await handleAdminRequest(request(), fakeEnv('anything-else'))).status, 503);
+  assert.equal((await handleAdminRequest(request(), { ...fakeEnv('dev-token'), ADMIN_DEV_TOKEN: 'short' })).status, 503);
+  assert.equal((await handleAdminRequest(request(), fakeEnv('cloudflare-access'))).status, 401);
+});
+
+test('13. the admin API does not exist on the Atlas gateway', async () => {
+  const { userId, label, rawKey } = await createUser();
+  const session = await login(rawKey);
+  const paths = ['/admin/users', `/admin/users/${userId}`, `/admin/users/${userId}/revoke-key`];
+  for (const p of paths) {
+    for (const cookie of [undefined, session.cookie]) {
+      for (const method of ['GET', 'POST']) {
+        const res = await atlas(p, {
+          cookie, method, accept: 'application/json',
+          headers: { authorization: 'Bearer ' + ADMIN_TOKEN, ...(method === 'POST' ? { origin: ATLAS } : {}) },
+        });
+        assert.ok([302, 401, 404, 405].includes(res.status), `${method} ${p} → ${res.status}`);
+        const body = await res.text();
+        assert.ok(!body.includes(label) && !body.includes('"users"') && !body.includes('rawKey'));
+      }
+    }
+  }
+  await assertAtlasOpen(session.cookie);
+});
+
+test('14. the registry cannot bypass per-user Durable Object checks', async () => {
+  const fakeUserId = randomBytes(16).toString('base64url');
+  const registrySql = await admin.getDurableObjectStorage('ACCESS_REGISTRY', { name: 'registry' });
+  await registrySql.exec(
+    "INSERT INTO users (user_id, label, state, request_id, created_at, updated_at) VALUES (?, 'injected', 'ready', ?, 0, 0)",
+    fakeUserId, 'injected-' + fakeUserId.slice(0, 8),
+  );
+
+  const forgedKey = `vi2.${fakeUserId}.${'A'.repeat(22)}.${'B'.repeat(43)}`;
+  assert.equal((await login(forgedKey)).status, 401, 'a registry row grants nothing');
+  const row = (await adminJson('/admin/users')).body.users.find(u => u.user.userId === fakeUserId);
+  assert.equal(row.user.status, 'pending');
+  assert.deepEqual(row.keys, []);
+  assert.equal((await adminJson(`/admin/users/${fakeUserId}`)).status, 404, 'no user object behind it');
+
+  const unregistered = randomBytes(16).toString('base64url');
+  assert.equal((await adminJson(`/admin/users/${unregistered}/status`, { method: 'POST', body: { status: 'active' } })).status, 404);
+
+  const dump = [];
+  for (const table of ['users', 'audit']) dump.push(...(await registrySql.exec(`SELECT * FROM ${table}`)));
+  assertNoSecrets(JSON.stringify(dump));
+});
+
+// ---- 15–16: persistence and the unchanged local mode -----------------------
+
+test('15. restarting both Durable Objects preserves users, keys, devices and sessions', async () => {
+  const { userId, rawKey } = await createUser();
+  const session = await login(rawKey);
+  const before = await userState(userId);
+
+  await gateway.evictDurableObject('ACCESS_USER', { name: 'user:' + userId });
+  await admin.evictDurableObject('ACCESS_REGISTRY', { name: 'registry' });
+
+  assert.deepEqual(await userState(userId), before);
+  assert.ok((await adminJson('/admin/users')).body.users.some(u => u.user.userId === userId));
+  await assertAtlasOpen(session.cookie);
+  assert.equal((await login(rawKey)).status, 401, 'the device binding survived the restart');
+});
+
+test('16. local JSON mode is still the default and still works; DO mode needs explicit, safe config', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vi-p23-local-'));
+  try {
+    const localStoreFile = path.join(dir, 'store.json');
+    const local = resolveManagerBackend({}, { localStoreFile });
+    assert.equal(local.mode, 'local');
+    assert.equal(local.label, 'local JSON store');
+
+    const ownerToken = randomBytes(24).toString('base64url');
+    const manager = createManagerHandler({ store: local.store, ownerToken, origin: 'http://127.0.0.1:4176', host: '127.0.0.1:4176' });
+    const headers = { host: '127.0.0.1:4176', 'x-owner-token': ownerToken, origin: 'http://127.0.0.1:4176', 'content-type': 'application/json' };
+    const created = await (await manager(new Request('http://127.0.0.1:4176/api/users', { method: 'POST', headers, body: JSON.stringify({ label: 'local-mode' }) }))).json();
+    const auth = await local.store.authenticate(created.rawKey, {});
+    assert.equal(auth.ok, true);
+    const stateText = await (await manager(new Request('http://127.0.0.1:4176/api/state', { headers }))).text();
+    assert.ok(stateText.includes('local-mode'));
+    for (const secret of [created.rawKey, auth.sessionId, auth.deviceId]) assert.ok(!stateText.includes(secret), 'local cookie values must not appear');
+    assert.ok(fs.existsSync(localStoreFile), 'local mode writes only the file it was given');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  const tokenFile = () => 'x'.repeat(40);
+  const doEnv = { MANAGER_BACKEND: 'do', MANAGER_ADMIN_URL: 'http://127.0.0.1:8788', MANAGER_ADMIN_TOKEN_FILE: 'outside-repo.token' };
+  assert.equal(resolveManagerBackend(doEnv, { readFile: tokenFile }).mode, 'do');
+  assert.equal(resolveManagerBackend({ ...doEnv, MANAGER_ADMIN_URL: 'https://admin.example' }, { readFile: tokenFile }).mode, 'do');
+  for (const bad of [
+    { ...doEnv, MANAGER_ADMIN_URL: undefined },
+    { ...doEnv, MANAGER_ADMIN_URL: 'http://192.168.1.5:8788' },
+    { ...doEnv, MANAGER_ADMIN_URL: 'http://127.0.0.1:8788/?token=abc' },
+    { ...doEnv, MANAGER_ADMIN_TOKEN_FILE: undefined },
+    { ...doEnv, MANAGER_BACKEND: 'remote' },
+  ]) {
+    assert.throws(() => resolveManagerBackend(bad, { readFile: tokenFile }));
+  }
+  assert.throws(() => resolveManagerBackend(doEnv, { readFile: () => 'short' }));
+});

@@ -27,7 +27,7 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
-export function createManagerHandler({ store, ownerToken, origin, host }) {
+export function createManagerHandler({ store, ownerToken, origin, host, backendLabel = 'local JSON store' }) {
   function hasValidOwnerToken(request) {
     return constantTimeEqual(request.headers.get('x-owner-token'), ownerToken);
   }
@@ -50,7 +50,7 @@ export function createManagerHandler({ store, ownerToken, origin, host }) {
     // carries no user data — everything is fetched from the token-gated
     // /api/* after the owner enters the token. Any ?token= query is ignored.
     if (url.pathname === '/' && request.method === 'GET') {
-      return new Response(managerPageHtml(), { headers: PAGE_HEADERS });
+      return new Response(managerPageHtml({ backendLabel }), { headers: PAGE_HEADERS });
     }
 
     if (url.pathname.startsWith('/api/')) {
@@ -67,6 +67,23 @@ function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
 
+// Allow-listed row for GET /api/state, same shape for both backends. Digests,
+// raw keys, and session/device ids are never included — in the local store
+// those ids ARE the cookie values.
+function publicUserFields(user) {
+  return { userId: user.userId, label: user.label, status: user.status };
+}
+
+function stateRow({ user, keys, device, session, lastLoginAt }) {
+  return {
+    user: publicUserFields(user),
+    keys: keys.map(k => ({ keyId: k.keyId, status: k.status, expiresAt: k.expiresAt ?? null, claimedAt: k.claimedAt ?? null })),
+    device: device ? { claimed: true, boundAt: device.boundAt ?? null } : null,
+    session: session ? { status: session.status, lastSeenAt: session.lastSeenAt ?? null } : null,
+    lastLoginAt: lastLoginAt ?? null,
+  };
+}
+
 async function safeJson(request) {
   try { return await request.json(); } catch { return {}; }
 }
@@ -81,15 +98,20 @@ async function routeApi(url, request, store) {
   }
 
   if (path === '/api/state' && request.method === 'GET') {
+    if (typeof store.listUserStates === 'function') {
+      return json({ users: (await store.listUserStates()).map(stateRow) });
+    }
     const users = await store.listUsers();
-    const detailed = await Promise.all(users.map(async (user) => ({
-      user,
-      keys: (await store.getKeysForUser(user.userId)).map(k => ({
-        keyId: k.keyId, status: k.status, expiresAt: k.expiresAt, claimedAt: k.claimedAt,
-      })), // digest intentionally omitted — never exposed via the API
-      device: await store.getDeviceForUser(user.userId),
-      session: user.activeSessionId ? await store.getSession(user.activeSessionId) : null,
-    })));
+    const detailed = await Promise.all(users.map(async (user) => {
+      const session = user.activeSessionId ? await store.getSession(user.activeSessionId) : null;
+      return stateRow({
+        user,
+        keys: await store.getKeysForUser(user.userId),
+        device: await store.getDeviceForUser(user.userId),
+        session,
+        lastLoginAt: session?.createdAt ?? null,
+      });
+    }));
     return json({ users: detailed });
   }
 
@@ -97,13 +119,23 @@ async function routeApi(url, request, store) {
     const body = await safeJson(request);
     if (!body.label) return json({ error: 'label_required' }, 400);
     const { user, rawKey } = await store.createUser(String(body.label));
-    return json({ user, rawKey });
+    return json({ user: publicUserFields(user), rawKey });
   }
 
   const actionMatch = path.match(/^\/api\/users\/([^/]+)\/(revoke-key|revoke-session|reset-device|replace-key|status)$/);
   if (actionMatch && request.method === 'POST') {
     const [, userId, action] = actionMatch;
     const body = await safeJson(request);
+
+    if (action === 'revoke-key' && typeof store.revokeActiveKey === 'function') {
+      const result = await store.revokeActiveKey(userId);
+      return result.ok === false ? json({ error: result.error }, 404) : json({ ok: true });
+    }
+
+    if (action === 'revoke-session' && typeof store.revokeUserSession === 'function') {
+      const result = await store.revokeUserSession(userId);
+      return result.ok === false ? json({ error: result.error }, 404) : json({ ok: true });
+    }
 
     if (action === 'revoke-key') {
       const keys = await store.getKeysForUser(userId);
@@ -136,7 +168,7 @@ async function routeApi(url, request, store) {
       if (body.status !== 'active' && body.status !== 'disabled') return json({ error: 'invalid_status' }, 400);
       const result = await store.setUserStatus(userId, body.status);
       if (!result.ok) return json({ error: 'user_not_found' }, 404);
-      return json({ ok: true, user: result.user });
+      return json({ ok: true, user: publicUserFields(result.user) });
     }
   }
 

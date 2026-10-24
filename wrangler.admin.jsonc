@@ -1,0 +1,26 @@
+// VI Access v0.2 — Admin Worker for the Access Manager backend.
+// LOCAL USE ONLY in P2.3 (`npm run dev:admin-cf`, tests/access-v2-admin.test.mjs):
+// no account_id, no routes, no remote bindings, never deployed, no assets.
+//
+// ADMIN_AUTH_MODE and ADMIN_DEV_TOKEN are never written here: locally they
+// come from an env file passed to `wrangler dev --env-file` (kept outside the
+// repo) or from the test harness. With no mode set, every request gets 503.
+{
+  "name": "vi-atlas-access-admin",
+  "main": "./worker/admin/entry.mjs",
+  "compatibility_date": "2026-10-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  // The registry belongs to this Worker (SQLite, declared via `exports`).
+  "exports": {
+    "AccessRegistry": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "ACCESS_REGISTRY", "class_name": "AccessRegistry" },
+      // Same AccessUser objects the Atlas gateway uses: the class and its
+      // storage stay owned by the gateway Worker (vi-atlas-access-v2).
+      { "name": "ACCESS_USER", "class_name": "AccessUser", "script_name": "vi-atlas-access-v2" }
+    ]
+  }
+}

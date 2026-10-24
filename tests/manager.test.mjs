@@ -101,7 +101,7 @@ test('15f. narrow viewports get a card layout that keeps a visible, accessible l
 
   const rowTemplate = html.match(/tr\.innerHTML =([\s\S]*?);\n/)[1];
   const cells = rowTemplate.match(/<td [^>]*>/g);
-  assert.equal(cells.length, 7);
+  assert.equal(cells.length, 8);
   for (const cell of cells) {
     assert.match(cell, /role="cell"/);
     assert.match(cell, /data-label="[^"]+"/);
@@ -163,4 +163,50 @@ test('16e. GET /api/state is also owner-token gated (read access is not public)'
   const { handle } = makeHandler();
   const res = await handle(req('/api/state'));
   assert.equal(res.status, 403);
+});
+
+// --- 17. no cookie values or digests in any Manager response (P2.3 leak fix) ---
+
+test('17. local mode: no Manager route returns session/device cookie values, ids or digests', async () => {
+  const { handle, store } = makeHandler();
+  const api = async (url, body) => {
+    const res = await handle(req(url, body === undefined
+      ? { headers: { 'x-owner-token': TOKEN } }
+      : { method: 'POST', headers: { 'x-owner-token': TOKEN, origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+    return { status: res.status, text: await res.text() };
+  };
+
+  const created = await api('/api/users', { label: 'leak-check' });
+  const { user, rawKey } = JSON.parse(created.text);
+  // In the local store the session id and device id ARE the cookie values.
+  const login = await store.authenticate(rawKey, {});
+  const cookieValues = [login.sessionId, login.deviceId];
+  const responses = [created];
+  const stateResponses = [];
+  const collect = async (url, body) => { const r = await api(url, body); responses.push(r); return r; };
+
+  stateResponses.push(await collect('/api/state'));
+  await collect(`/api/users/${user.userId}/status`, { status: 'disabled' });
+  await collect(`/api/users/${user.userId}/status`, { status: 'active' });
+  const replaced = await collect(`/api/users/${user.userId}/replace-key`, {});
+  const newKey = JSON.parse(replaced.text).rawKey;
+  const relogin = await store.authenticate(newKey, { deviceId: login.deviceId });
+  cookieValues.push(relogin.sessionId);
+  stateResponses.push(await collect('/api/state'));
+  await collect(`/api/users/${user.userId}/revoke-session`, {});
+  await collect(`/api/users/${user.userId}/reset-device`, {});
+  await collect(`/api/users/${user.userId}/revoke-key`, {});
+  stateResponses.push(await collect('/api/state'));
+
+  const forbiddenKeys = /"(activeSessionId|sessionId|deviceId|digest)"\s*:/;
+  for (const { text } of responses) {
+    for (const value of cookieValues) assert.ok(!text.includes(value), 'a session/device cookie value leaked');
+    assert.doesNotMatch(text, forbiddenKeys);
+    assert.doesNotMatch(text, /\b[0-9a-f]{64}\b/, 'a digest leaked');
+    assert.ok(!text.includes(TOKEN), 'the owner token leaked');
+  }
+  for (const { text } of stateResponses) {
+    assert.ok(!text.includes(rawKey) && !text.includes(newKey), 'raw keys appear only in create / replace-key');
+  }
+  assert.ok(stateResponses[1].text.includes('"lastLoginAt"'));
 });
