@@ -10,7 +10,13 @@
     "dev:worker-v2": "node scripts/serve-worker-v2.mjs",
     "keys": "node scripts/manage-keys.mjs",
     "manager": "node manager/server.mjs",
-    "test": "node scripts/validate.mjs && node --test tests/site.test.mjs && node --test tests/worker.test.mjs && node --test tests/access-v2.test.mjs && node --test tests/manager.test.mjs"
+    "test": "node scripts/validate.mjs && node --test tests/site.test.mjs && node --test tests/worker.test.mjs && node --test tests/access-v2.test.mjs && node --test tests/manager.test.mjs && node --test tests/access-v2-do.test.mjs",
+    "test:do": "node --test tests/access-v2-do.test.mjs"
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "wrangler": "4.152.0"
+  }
 }

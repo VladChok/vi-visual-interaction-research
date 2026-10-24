@@ -1,0 +1,21 @@
+// LOCAL TEST CONFIG ONLY — used by tests/access-v2-do.test.mjs through
+// Wrangler's local test harness (Miniflare / workerd). Not a deploy config:
+// no account, no routes, no remote bindings. ROUTING_SECRET is injected by
+// the test as a fake, test-only value.
+{
+  "name": "vi-access-p21-local-test",
+  "main": "./worker.mjs",
+  "compatibility_date": "2026-10-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "exports": {
+    "AccessUser": { "type": "durable-object", "storage": "sqlite" },
+    "ClockedAccessUser": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "USER", "class_name": "AccessUser" },
+      { "name": "CLOCKED_USER", "class_name": "ClockedAccessUser" }
+    ]
+  }
+}

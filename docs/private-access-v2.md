@@ -69,6 +69,16 @@ No public admin route exists. Every request is checked against the expected `Hos
 
 `npm test` now also runs `tests/access-v2.test.mjs` (domain store + handler route tests covering atomic claim, concurrent claim, device binding, session replacement/revocation, key revocation/replacement, reset device, disabled user, expired key/session, no-plaintext-persistence) and `tests/manager.test.mjs` (loopback-bind source check, Host/Origin/owner-token gating). `tests/worker.test.mjs` (v0.1) and `tests/site.test.mjs` (Atlas) run unchanged.
 
+## P2.1 — Durable Object storage (local only)
+
+`worker/v2/do/AccessUser.mjs` is the SQLite-backed Durable Object for one user — the Cloudflare counterpart of `createDomainStore()`, which stays the local adapter used by `npm run dev:worker-v2` and `npm run manager`. Nothing is wired into the gate or the Manager yet (P2.2 / P2.3), and nothing has been deployed.
+
+- **Schema** (`worker/v2/do/schema.mjs`): `meta`, `user` (at most one row), `key`, `device`, `session`, versioned by `meta.schema_version = 1`, created in the constructor under `blockConcurrencyWhile`. Only SHA-256 digests of keys, session tokens and device tokens are stored.
+- **Token formats** (`worker/v2/do/keyFormat.mjs`): key `vi2.<userId>.<tag>.<secret>`, session `vi2s.<userId>.<tag>.<secret>`; `tag` is an HMAC of `userId` under `ROUTING_SECRET` (a Worker secret, required — missing or shorter than 32 chars fails closed).
+- **Atomicity**: digests and fresh tokens are computed first; every read-check-write then runs in one `ctx.storage.transactionSync()` with no `await` inside. No JavaScript Mutex.
+- **Fail closed**: schema mismatch, broken invariants (e.g. two live keys), missing config or any storage error reject with a generic `storage_unavailable`.
+- **Tests**: `npm run test:do` (also part of `npm test`) runs `tests/access-v2-do.test.mjs` in Wrangler's local runtime (`createTestHarness`, Miniflare/workerd) with a fake routing secret. Test-only files: `tests/do/worker.mjs`, `tests/do/wrangler.test.jsonc`. Requires Node ≥ 22 (Wrangler 4).
+
 ## QA status (Access Manager UI)
 
 Below 760px the user table switches to one card per user (column name shown per field, statuses as color + text, actions stacked full-width); the desktop table is unchanged.
@@ -82,7 +92,10 @@ Below 760px the user table switches to one card per user (column name shown per 
 
 ## Known limitations
 
-- No real Cloudflare resource exists; `worker/v2/store.doStub.mjs` is an unexercised interface sketch, not a tested production path.
+- No real Cloudflare resource exists. The Durable Object (P2.1) is tested only in the local Wrangler runtime and has no production integration yet — not wired into the gate (P2.2) or the Manager (P2.3); `worker/v2/store.doStub.mjs` is the older interface sketch it supersedes.
+- Node: the local servers still run on Node ≥ 18 (`engines`), but Wrangler 4.152.0 requires Node ≥ 22, so `npm test` / `npm run test:do` need Node ≥ 22 (verified on Node 24.19.0).
+- OS: Wrangler's README states it is "only supported on macOS 13.5+, Windows 11, and Linux distros that support glib 2.35" (following `workerd`'s OS policy). P2.1 was developed and tested on Windows 10 Pro (build 19045), where all tests pass, but that platform is outside official support.
+- `npm audit` (2026-10-24): 3 findings, all in the local dev toolchain — `undici` 7.0.0–7.30.0 bundled via `miniflare` (high; GHSA-4qv8-2p9j-2685, GHSA-f72v-6w45-q472, GHSA-xjj6-f33q-929c), reported transitively as moderate on `miniflare` and `wrangler`. None of it ships in Worker code. npm's only suggested fix is downgrading to `wrangler@4.35.0`, which was not applied.
 - The file-backed store (`createFileBackend`) used by the local dev server and Manager is a single JSON file with no distributed consistency properties — fine for one local OWNER, not representative of a real DO deployment.
 - The Manager's owner token is per-process-start and not rotatable without restarting it.
 - Session absolute/idle TTLs use short, explicitly-labeled dev defaults; no production TTL policy has been approved.

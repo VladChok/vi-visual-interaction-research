@@ -5,3 +5,5 @@ Thumbs.db
 .site-dist/
 .qa/
 .local-dev/
+.wrangler/
+.dev.vars*

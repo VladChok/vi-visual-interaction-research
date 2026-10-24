@@ -1,0 +1,328 @@
+// P2.1 — the SQLite-backed AccessUser Durable Object, exercised in the LOCAL
+// Wrangler runtime (Miniflare / workerd) via wrangler's createTestHarness.
+// No Cloudflare account, login, remote binding or deploy is involved.
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Local-only run: no usage metrics leave this machine.
+process.env.WRANGLER_SEND_METRICS = 'false';
+const { createTestHarness } = await import('wrangler');
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CONFIG = 'tests/do/wrangler.test.jsonc';
+// Fake, test-only value — not a real secret, used nowhere else.
+const TEST_ROUTING_SECRET = 'test-only-routing-secret-not-used-anywhere-else';
+const MINUTE = 60_000;
+
+let server;
+let worker;
+
+before(async () => {
+  server = createTestHarness({ root, workers: [{ configPath: CONFIG, secrets: { ROUTING_SECRET: TEST_ROUTING_SECRET } }] });
+  await server.listen();
+  worker = server.getWorker();
+});
+
+after(async () => {
+  await server?.close();
+});
+
+const newUserId = () => randomBytes(16).toString('base64url');
+const otherDeviceToken = () => randomBytes(32).toString('base64url');
+
+// A stub-like object: each method call is one RPC to the user's object,
+// relayed through the test Worker's POST /call (tests/do/worker.mjs).
+function stubFor(binding, userId) {
+  return new Proxy({}, {
+    get(_, method) {
+      if (typeof method !== 'string' || method === 'then') return undefined;
+      return async (...args) => {
+        const res = await worker.fetch('http://test.local/call', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ binding, userId, method, args }),
+        });
+        const body = await res.json();
+        if (body.error !== undefined) throw new Error(body.error);
+        return body.value;
+      };
+    },
+  });
+}
+
+const storageFor = (binding, userId) => worker.getDurableObjectStorage(binding, { name: 'user:' + userId });
+
+async function createUser(binding = 'USER', options) {
+  const userId = newUserId();
+  const stub = stubFor(binding, userId);
+  const created = await stub.init(userId, 'test-user', ...(options ? [options] : []));
+  assert.equal(created.ok, true);
+  return { userId, stub, rawKey: created.rawKey, created };
+}
+
+async function count(binding, userId, query, ...bindings) {
+  const sql = await storageFor(binding, userId);
+  return (await sql.exec(query, ...bindings))[0].n;
+}
+
+test('SQLite schema initialises on first use; re-init never mints a second key', async () => {
+  const { userId, stub, created } = await createUser();
+  assert.match(created.rawKey, /^vi2\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/);
+  assert.equal(created.user.userId, userId);
+  assert.equal(created.key.status, 'unused');
+
+  const sql = await storageFor('USER', userId);
+  const tables = (await sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")).map(r => r.name);
+  for (const table of ['device', 'key', 'meta', 'session', 'user']) assert.ok(tables.includes(table), table);
+  assert.equal((await sql.exec("SELECT v FROM meta WHERE k = 'schema_version'"))[0].v, '1');
+
+  assert.deepEqual(await stub.init(userId, 'again'), { ok: false, reason: 'already_initialized' });
+  assert.equal(await count('USER', userId, 'SELECT COUNT(*) AS n FROM key'), 1);
+
+  const foreign = await stubFor('USER', newUserId()).init(userId, 'wrong object');
+  assert.deepEqual(foreign, { ok: false, reason: 'routing_mismatch' });
+});
+
+test('concurrent claim: 20 parallel logins with one unused key → exactly one winner', async () => {
+  const { userId, stub, rawKey } = await createUser();
+  const results = await Promise.all(Array.from({ length: 20 }, () => stub.authenticate(rawKey, null)));
+  const winners = results.filter(r => r.ok);
+  assert.equal(winners.length, 1);
+  assert.equal(winners[0].claimed, true);
+  for (const loser of results.filter(r => !r.ok)) assert.equal(loser.reason, 'device_mismatch');
+
+  assert.equal(await count('USER', userId, 'SELECT COUNT(*) AS n FROM device'), 1);
+  assert.equal(await count('USER', userId, "SELECT COUNT(*) AS n FROM session WHERE status = 'active'"), 1);
+  assert.equal(await count('USER', userId, "SELECT COUNT(*) AS n FROM key WHERE status = 'claimed'"), 1);
+});
+
+test('one claimed device: other or missing device tokens are rejected, the bound one logs in', async () => {
+  const { stub, rawKey } = await createUser();
+  const claim = await stub.authenticate(rawKey, null);
+  assert.equal(claim.ok, true);
+
+  assert.deepEqual(await stub.authenticate(rawKey, otherDeviceToken()), { ok: false, reason: 'device_mismatch' });
+  assert.deepEqual(await stub.authenticate(rawKey, null), { ok: false, reason: 'device_mismatch' });
+  assert.deepEqual(await stub.authenticate(rawKey, 'not-a-device-token'), { ok: false, reason: 'device_mismatch' });
+
+  const again = await stub.authenticate(rawKey, claim.deviceToken);
+  assert.equal(again.ok, true);
+  assert.equal(again.claimed, false);
+});
+
+test('session replacement: a new login makes the previous session invalid immediately', async () => {
+  const { userId, stub, rawKey } = await createUser();
+  const first = await stub.authenticate(rawKey, null);
+  assert.ok(await stub.validateSession(first.sessionToken));
+
+  const second = await stub.authenticate(rawKey, first.deviceToken);
+  assert.equal(await stub.validateSession(first.sessionToken), null);
+  assert.ok(await stub.validateSession(second.sessionToken));
+
+  assert.equal(await count('USER', userId, "SELECT COUNT(*) AS n FROM session WHERE status = 'active'"), 1);
+  assert.equal(await count('USER', userId, "SELECT COUNT(*) AS n FROM session WHERE status = 'replaced'"), 1);
+});
+
+test('revoked session denies access at once; a revoked key cannot log in again', async () => {
+  const { stub, rawKey } = await createUser();
+  const login = await stub.authenticate(rawKey, null);
+  assert.ok(await stub.validateSession(login.sessionToken));
+
+  assert.deepEqual(await stub.revokeSession(), { ok: true });
+  assert.equal(await stub.validateSession(login.sessionToken), null);
+
+  const relogin = await stub.authenticate(rawKey, login.deviceToken);
+  assert.equal(relogin.ok, true);
+  const { keys } = await stub.getState();
+  assert.deepEqual(await stub.revokeKey(keys[0].keyId), { ok: true });
+  assert.equal(await stub.validateSession(relogin.sessionToken), null);
+  assert.deepEqual(await stub.authenticate(rawKey, login.deviceToken), { ok: false, reason: 'invalid_key' });
+  assert.deepEqual(await stub.revokeKey(keys[0].keyId), { ok: false });
+});
+
+test('logout ends only that session', async () => {
+  const { stub, rawKey } = await createUser();
+  const login = await stub.authenticate(rawKey, null);
+  assert.deepEqual(await stub.logout(login.sessionToken), { ok: true });
+  assert.equal(await stub.validateSession(login.sessionToken), null);
+  assert.deepEqual(await stub.logout(login.sessionToken), { ok: false });
+  assert.equal((await stub.authenticate(rawKey, login.deviceToken)).ok, true);
+});
+
+test('Durable Object restart: claim, device and session survive eviction; in-memory state does not', async () => {
+  const { userId, stub, rawKey } = await createUser('CLOCKED_USER');
+  const login = await stub.authenticate(rawKey, null);
+  assert.equal(await stub.advanceClock(1000), 1000);
+
+  await worker.evictDurableObject('CLOCKED_USER', { name: 'user:' + userId });
+
+  const restarted = stubFor('CLOCKED_USER', userId);
+  assert.equal(await restarted.advanceClock(0), 0, 'a fresh instance must have been started');
+  assert.ok(await restarted.validateSession(login.sessionToken));
+  const state = await restarted.getState();
+  assert.equal(state.keys[0].status, 'claimed');
+  assert.ok(state.device);
+  assert.deepEqual(await restarted.authenticate(rawKey, otherDeviceToken()), { ok: false, reason: 'device_mismatch' });
+  assert.equal((await restarted.authenticate(rawKey, login.deviceToken)).ok, true);
+});
+
+test('expired key is rejected and marked expired', async () => {
+  const { userId, stub, rawKey } = await createUser('CLOCKED_USER', { keyTtlSeconds: 60 });
+  await stub.advanceClock(61_000);
+  assert.deepEqual(await stub.authenticate(rawKey, null), { ok: false, reason: 'invalid_key' });
+  assert.equal(await count('CLOCKED_USER', userId, "SELECT COUNT(*) AS n FROM key WHERE status = 'expired'"), 1);
+});
+
+test('sessions expire on idle timeout and on absolute lifetime', async () => {
+  const idle = await createUser('CLOCKED_USER');
+  const idleLogin = await idle.stub.authenticate(idle.rawKey, null);
+  await idle.stub.advanceClock(29 * MINUTE);
+  assert.ok(await idle.stub.validateSession(idleLogin.sessionToken), 'still within idle window');
+  await idle.stub.advanceClock(31 * MINUTE);
+  assert.equal(await idle.stub.validateSession(idleLogin.sessionToken), null);
+  assert.equal(await count('CLOCKED_USER', idle.userId, "SELECT COUNT(*) AS n FROM session WHERE status = 'expired'"), 1);
+
+  const busy = await createUser('CLOCKED_USER');
+  const busyLogin = await busy.stub.authenticate(busy.rawKey, null);
+  for (let elapsed = 0; elapsed < 12 * 60 * MINUTE - 25 * MINUTE; elapsed += 25 * MINUTE) {
+    await busy.stub.advanceClock(25 * MINUTE);
+    assert.ok(await busy.stub.validateSession(busyLogin.sessionToken), 'activity keeps it alive until the absolute limit');
+  }
+  await busy.stub.advanceClock(25 * MINUTE);
+  assert.equal(await busy.stub.validateSession(busyLogin.sessionToken), null);
+});
+
+test('disabled user loses the session at once and cannot log in; re-enabling restores login', async () => {
+  const { stub, rawKey } = await createUser();
+  const login = await stub.authenticate(rawKey, null);
+  const disabled = await stub.setStatus('disabled');
+  assert.equal(disabled.ok, true);
+  assert.equal(disabled.user.status, 'disabled');
+  assert.equal(await stub.validateSession(login.sessionToken), null);
+  assert.deepEqual(await stub.authenticate(rawKey, login.deviceToken), { ok: false, reason: 'invalid_key' });
+
+  assert.equal((await stub.setStatus('active')).ok, true);
+  assert.equal((await stub.authenticate(rawKey, login.deviceToken)).ok, true);
+  assert.deepEqual(await stub.setStatus('superuser'), { ok: false, reason: 'invalid_status' });
+});
+
+test('reset device clears binding and session and allows exactly one new claim', async () => {
+  const { stub, rawKey } = await createUser();
+  const first = await stub.authenticate(rawKey, null);
+  assert.deepEqual(await stub.resetDevice(), { ok: true });
+  assert.equal(await stub.validateSession(first.sessionToken), null);
+
+  const results = await Promise.all(Array.from({ length: 5 }, () => stub.authenticate(rawKey, otherDeviceToken())));
+  const winners = results.filter(r => r.ok);
+  assert.equal(winners.length, 1);
+  assert.equal(winners[0].claimed, true);
+  assert.deepEqual(await stub.authenticate(rawKey, first.deviceToken), { ok: false, reason: 'device_mismatch' });
+});
+
+test('replace key is compare-and-swap: one of several concurrent replaces wins, the old key and session die', async () => {
+  const { stub, rawKey } = await createUser();
+  const login = await stub.authenticate(rawKey, null);
+  const results = await Promise.all(Array.from({ length: 5 }, () => stub.replaceKey({ expectedKeyVersion: 1 })));
+  const winners = results.filter(r => r.ok);
+  assert.equal(winners.length, 1);
+  for (const loser of results.filter(r => !r.ok)) assert.equal(loser.reason, 'version_conflict');
+
+  assert.equal(await stub.validateSession(login.sessionToken), null);
+  assert.deepEqual(await stub.authenticate(rawKey, login.deviceToken), { ok: false, reason: 'invalid_key' });
+  const fresh = await stub.authenticate(winners[0].rawKey, login.deviceToken);
+  assert.equal(fresh.ok, true);
+  assert.equal(fresh.claimed, true);
+  assert.equal((await stub.getState()).user.keyVersion, 2);
+  assert.deepEqual(await stub.replaceKey({}), { ok: false, reason: 'version_required' });
+});
+
+test('invalid input and uninitialised objects are denied without errors', async () => {
+  const a = await createUser();
+  const b = await createUser();
+  const [prefix, userId, tag, secret] = a.rawKey.split('.');
+  const flip = (s) => (s[0] === 'A' ? 'B' : 'A') + s.slice(1);
+  const denied = { ok: false, reason: 'invalid_key' };
+
+  for (const bad of ['', 'garbage', null, 42, a.rawKey + 'x', [prefix, userId, flip(tag), secret].join('.'), [prefix, userId, tag, flip(secret)].join('.')]) {
+    assert.deepEqual(await a.stub.authenticate(bad, null), denied);
+  }
+  assert.deepEqual(await b.stub.authenticate(a.rawKey, null), denied, "another user's key is rejected by this object");
+  assert.equal(await a.stub.validateSession('vi2s.garbage'), null);
+  assert.equal(await a.stub.validateSession(a.rawKey), null, 'an access key is not a session token');
+
+  const empty = stubFor('USER', newUserId());
+  assert.deepEqual(await empty.authenticate(a.rawKey, null), denied);
+  assert.equal(await empty.validateSession('vi2s.x'), null);
+  assert.equal(await empty.getState(), null);
+  assert.deepEqual(await stubFor('USER', newUserId()).init('not-an-id', 'x'), { ok: false, reason: 'invalid_user_id' });
+  assert.deepEqual(await a.stub.replaceKey({ expectedKeyVersion: 1, ttlSeconds: -5 }), { ok: false, reason: 'invalid_ttl' });
+});
+
+test('corrupted state fails closed with a generic error', async () => {
+  const STORAGE_ERROR = /storage_unavailable/;
+
+  // Schema from the future / unreadable: every call denies, also after a restart.
+  const future = await createUser();
+  const login = await future.stub.authenticate(future.rawKey, null);
+  await (await storageFor('USER', future.userId)).exec("UPDATE meta SET v = '999' WHERE k = 'schema_version'");
+  await assert.rejects(future.stub.validateSession(login.sessionToken), STORAGE_ERROR);
+  await assert.rejects(future.stub.authenticate(future.rawKey, login.deviceToken), STORAGE_ERROR);
+  await assert.rejects(future.stub.getState(), STORAGE_ERROR);
+  await worker.evictDurableObject('USER', { name: 'user:' + future.userId });
+  await assert.rejects(stubFor('USER', future.userId).validateSession(login.sessionToken), STORAGE_ERROR);
+
+  // Broken invariant: two live keys for one user.
+  const twoKeys = await createUser();
+  await (await storageFor('USER', twoKeys.userId)).exec(
+    "INSERT INTO key (key_id, version, digest, status, claimed_at, expires_at, created_at) VALUES ('injected', 9, ?, 'unused', NULL, NULL, 0)",
+    'f'.repeat(64),
+  );
+  await assert.rejects(twoKeys.stub.authenticate(twoKeys.rawKey, null), STORAGE_ERROR);
+
+  // Missing table.
+  const dropped = await createUser();
+  const droppedLogin = await dropped.stub.authenticate(dropped.rawKey, null);
+  await (await storageFor('USER', dropped.userId)).exec('DROP TABLE session');
+  await assert.rejects(dropped.stub.validateSession(droppedLogin.sessionToken), STORAGE_ERROR);
+
+  // The schema itself refuses invalid states.
+  const checked = await createUser();
+  await assert.rejects((await storageFor('USER', checked.userId)).exec("UPDATE user SET status = 'superuser'"));
+});
+
+test('no plaintext keys, session tokens or device tokens are persisted or logged', async () => {
+  server.clearLogs();
+  const { userId, stub, rawKey } = await createUser();
+  const login = await stub.authenticate(rawKey, null);
+  const relogin = await stub.authenticate(rawKey, login.deviceToken);
+  const replaced = await stub.replaceKey({ expectedKeyVersion: 1 });
+  const secrets = [
+    rawKey, rawKey.split('.')[3],
+    login.sessionToken, login.sessionToken.split('.')[3], relogin.sessionToken,
+    login.deviceToken, replaced.rawKey, replaced.rawKey.split('.')[3],
+  ];
+
+  const sql = await storageFor('USER', userId);
+  const tables = (await sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'")).map(r => r.name);
+  const dump = [];
+  for (const table of tables) dump.push(...(await sql.exec(`SELECT * FROM "${table}"`)));
+  const persisted = JSON.stringify(dump);
+  const logged = JSON.stringify(server.getLogs());
+  for (const secret of secrets) {
+    assert.ok(!persisted.includes(secret), 'a raw secret was persisted');
+    assert.ok(!logged.includes(secret), 'a raw secret was logged');
+  }
+  for (const row of await sql.exec('SELECT digest FROM key UNION ALL SELECT digest FROM session UNION ALL SELECT digest FROM device')) {
+    assert.match(row.digest, /^[0-9a-f]{64}$/);
+  }
+});
+
+test('missing ROUTING_SECRET fails closed', async () => {
+  await server.update({ root, workers: [{ configPath: CONFIG, secrets: {} }] });
+  worker = server.getWorker();
+  const userId = newUserId();
+  await assert.rejects(stubFor('USER', userId).init(userId, 'no secret'), /storage_unavailable/);
+});
