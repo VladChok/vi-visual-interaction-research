@@ -121,6 +121,14 @@ export function createDomainStore(backend, options = {}) {
     return session;
   }
 
+  // A user's key version, as in the AccessUser object. Records created before
+  // P2.4-C-FINAL carry no keyVersion; theirs is the number of keys minted so
+  // far (derived on read, never written back until the next replacement).
+  function keyVersionOf(tables, user) {
+    if (Number.isInteger(user.keyVersion)) return user.keyVersion;
+    return Object.values(tables.keys).filter(k => k.userId === user.userId).length;
+  }
+
   async function mintKey(tables, userId, ttlSecondsOverride, fixed = {}) {
     const rawKey = randomToken(24);
     const digest = await sha256Hex(rawKey);
@@ -147,18 +155,18 @@ export function createDomainStore(backend, options = {}) {
       return mutate(async (t) => {
         const userId = randomToken(12);
         const now = new Date().toISOString();
-        t.users[userId] = { userId, label, status: 'active', activeSessionId: null, createdAt: now, updatedAt: now };
+        t.users[userId] = { userId, label, status: 'active', activeSessionId: null, keyVersion: 1, createdAt: now, updatedAt: now };
         const { rawKey, keyRecord } = await mintKey(t, userId);
         return { user: { ...t.users[userId] }, rawKey, key: keyRecord };
       });
     },
 
     async getUser(userId) {
-      return read((t) => (t.users[userId] ? { ...t.users[userId] } : null));
+      return read((t) => (t.users[userId] ? { ...t.users[userId], keyVersion: keyVersionOf(t, t.users[userId]) } : null));
     },
 
     async listUsers() {
-      return read((t) => Object.values(t.users).map(u => ({ ...u })));
+      return read((t) => Object.values(t.users).map(u => ({ ...u, keyVersion: keyVersionOf(t, u) })));
     },
 
     async getKeysForUser(userId) {
@@ -288,11 +296,17 @@ export function createDomainStore(backend, options = {}) {
     // key's absolute deadline is inherited exactly (unlimited stays unlimited,
     // and the store's default TTL is not re-applied as a fresh window); a past
     // deadline refuses the replacement; an explicit ttlSeconds can only
-    // shorten it. Decided under the same Mutex as the write.
-    async replaceKey(userId, { ttlSeconds } = {}) {
+    // shorten it. P2.4-C-FINAL F01: compare-and-swap on keyVersion, like the
+    // object — of concurrent replacements with the same expectedKeyVersion
+    // exactly one wins. Version check, deadline check and write all happen
+    // under the same Mutex.
+    async replaceKey(userId, { ttlSeconds, expectedKeyVersion } = {}) {
       return mutate(async (t) => {
+        if (!Number.isInteger(expectedKeyVersion)) return { ok: false, reason: 'version_required' };
         const user = t.users[userId];
         if (!user) return { ok: false };
+        const currentVersion = keyVersionOf(t, user);
+        if (currentVersion !== expectedKeyVersion) return { ok: false, reason: 'version_conflict' };
         const userKeys = Object.values(t.keys).filter(k => k.userId === userId);
         const previous = userKeys[userKeys.length - 1];
         const inherited = previous?.expiresAt ?? null;
@@ -307,6 +321,8 @@ export function createDomainStore(backend, options = {}) {
         }
         revokeUserActiveSession(t, user);
         const { rawKey, keyRecord } = await mintKey(t, userId, null, { expiresAt });
+        user.keyVersion = currentVersion + 1;
+        user.updatedAt = new Date().toISOString();
         return { ok: true, rawKey, key: keyRecord };
       });
     },

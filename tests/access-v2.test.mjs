@@ -131,7 +131,7 @@ test('10. a replacement key invalidates the old key and its session', async () =
   const { user, rawKey: oldKey } = await store.createUser('replace-test');
   const claim = await store.authenticate(oldKey, {});
 
-  const { rawKey: newKey } = await store.replaceKey(user.userId);
+  const { rawKey: newKey } = await store.replaceKey(user.userId, { expectedKeyVersion: 1 });
 
   assert.equal(await store.validateSession(claim.sessionId), null);
   const oldAttempt = await store.authenticate(oldKey, { deviceId: claim.deviceId });
@@ -161,7 +161,7 @@ test('11. a disabled user cannot log in, and loses their active session immediat
 test('12. an expired key is rejected', async () => {
   const store = newStore();
   const { user } = await store.createUser('expiry-test');
-  const { rawKey } = await store.replaceKey(user.userId, { ttlSeconds: -10 }); // already expired
+  const { rawKey } = await store.replaceKey(user.userId, { ttlSeconds: -10, expectedKeyVersion: 1 }); // already expired
   const result = await store.authenticate(rawKey, {});
   assert.equal(result.ok, false);
 });
@@ -188,7 +188,7 @@ test('13b. an idle-timed-out session is rejected', async () => {
 test('14. raw keys are never persisted in plaintext in the store', async () => {
   const store = newStore();
   const { rawKey: mintedRaw } = await store.createUser('plaintext-test');
-  const { rawKey: replacedRaw } = await store.replaceKey((await store.listUsers())[0].userId);
+  const { rawKey: replacedRaw } = await store.replaceKey((await store.listUsers())[0].userId, { expectedKeyVersion: 1 });
   const snapshot = await store.snapshot();
   const serialized = JSON.stringify(snapshot);
   assert.ok(!serialized.includes(mintedRaw), 'the original raw key must not appear anywhere in storage');
@@ -273,7 +273,7 @@ test('M-06 8. local store: replace keeps the exact deadline, keeps unlimited key
   const limited = newStore({ keyTtlSeconds: 3600 });
   const { user, key } = await limited.createUser('local-limited');
   // First replacement, then log in with it; both keys must carry the original deadline.
-  const first = await limited.replaceKey(user.userId);
+  const first = await limited.replaceKey(user.userId, { expectedKeyVersion: 1 });
   const login = await limited.authenticate(first.rawKey, {});
   const keys = await limited.getKeysForUser(user.userId);
   assert.ok(keys.every(k => k.expiresAt === key.expiresAt), 'identical deadline, never re-applying the store default as a fresh window');
@@ -281,20 +281,78 @@ test('M-06 8. local store: replace keeps the exact deadline, keeps unlimited key
 
   // Previous key and session die on the next replacement; the new one keeps the deadline.
   const before = keys.at(-1);
-  const next = await limited.replaceKey(user.userId);
+  const next = await limited.replaceKey(user.userId, { expectedKeyVersion: 2 });
   assert.equal(next.key.expiresAt, key.expiresAt);
   assert.equal((await limited.getKeysForUser(user.userId)).find(k => k.keyId === before.keyId).status, 'revoked');
   assert.equal(await limited.validateSession(login.sessionId), null);
-  assert.equal((await limited.replaceKey(user.userId, { ttlSeconds: 24 * 3600 })).key.expiresAt, key.expiresAt, 'a longer explicit TTL is capped');
-  assert.ok(new Date((await limited.replaceKey(user.userId, { ttlSeconds: 60 })).key.expiresAt) < new Date(key.expiresAt), 'a shorter one shortens');
+  assert.equal((await limited.replaceKey(user.userId, { ttlSeconds: 24 * 3600, expectedKeyVersion: 3 })).key.expiresAt, key.expiresAt, 'a longer explicit TTL is capped');
+  assert.ok(new Date((await limited.replaceKey(user.userId, { ttlSeconds: 60, expectedKeyVersion: 4 })).key.expiresAt) < new Date(key.expiresAt), 'a shorter one shortens');
 
   const unlimited = newStore();
   const u = await unlimited.createUser('local-unlimited');
-  assert.equal((await unlimited.replaceKey(u.user.userId)).key.expiresAt, null);
+  assert.equal((await unlimited.replaceKey(u.user.userId, { expectedKeyVersion: 1 })).key.expiresAt, null);
 
   const brief = newStore({ keyTtlSeconds: 1 });
   const b = await brief.createUser('local-expiring');
   await new Promise(resolve => setTimeout(resolve, 1100));
-  assert.deepEqual(await brief.replaceKey(b.user.userId), { ok: false, reason: 'key_expired' });
+  assert.deepEqual(await brief.replaceKey(b.user.userId, { expectedKeyVersion: 1 }), { ok: false, reason: 'key_expired' });
   assert.equal((await brief.getKeysForUser(b.user.userId)).length, 1, 'nothing was minted or revoked');
+});
+
+// ---- P2.4-C-FINAL F01: local store replaceKey compare-and-swap ---------------
+
+test('F01 1, 3, 6, 7. local store: of five concurrent replacements exactly one wins; one live key keeps the deadline; the previous session dies', async () => {
+  const store = newStore({ keyTtlSeconds: 3600 });
+  const { user, rawKey, key } = await store.createUser('local-cas');
+  const login = await store.authenticate(rawKey, {});
+  assert.equal(login.ok, true);
+  assert.equal((await store.getUser(user.userId)).keyVersion, 1);
+
+  const results = await Promise.all(Array.from({ length: 5 }, () => store.replaceKey(user.userId, { expectedKeyVersion: 1 })));
+  const wins = results.filter(r => r.ok);
+  assert.equal(wins.length, 1, 'exactly one replacement succeeds');
+  for (const loser of results.filter(r => !r.ok)) assert.equal(loser.reason, 'version_conflict');
+
+  const keys = await store.getKeysForUser(user.userId);
+  const live = keys.filter(k => k.status !== 'revoked' && k.status !== 'expired');
+  assert.equal(live.length, 1, 'no second active key');
+  assert.equal(live[0].expiresAt, key.expiresAt, 'the original deadline is kept');
+  assert.equal(await store.validateSession(login.sessionId), null, 'the previous session is revoked');
+  assert.deepEqual(await store.authenticate(rawKey, { deviceId: login.deviceId }), { ok: false, reason: 'invalid_key' });
+  assert.equal((await store.getUser(user.userId)).keyVersion, 2);
+});
+
+test('F01 2. local store: a stale or missing expectedKeyVersion is refused and changes nothing', async () => {
+  const store = newStore();
+  const { user } = await store.createUser('local-stale');
+  assert.equal((await store.replaceKey(user.userId, { expectedKeyVersion: 1 })).ok, true);
+  const before = await store.snapshot();
+  assert.deepEqual(await store.replaceKey(user.userId, { expectedKeyVersion: 1 }), { ok: false, reason: 'version_conflict' });
+  assert.deepEqual(await store.replaceKey(user.userId, { expectedKeyVersion: 3 }), { ok: false, reason: 'version_conflict' });
+  assert.deepEqual(await store.replaceKey(user.userId), { ok: false, reason: 'version_required' });
+  assert.deepEqual(await store.replaceKey(user.userId, { expectedKeyVersion: '2' }), { ok: false, reason: 'version_required' });
+  assert.deepEqual(await store.snapshot(), before, 'no key minted or revoked, no session touched');
+});
+
+test('F01 4. local store: an expired key cannot be replaced even with the right version', async () => {
+  const store = newStore({ keyTtlSeconds: 1 });
+  const { user } = await store.createUser('local-expired-cas');
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  assert.deepEqual(await store.replaceKey(user.userId, { expectedKeyVersion: 1 }), { ok: false, reason: 'key_expired' });
+  assert.equal((await store.getUser(user.userId)).keyVersion, 1);
+});
+
+test('F01. local store: a record written before keyVersion existed derives its version from its keys and is never rewritten on read', async () => {
+  const backend = createMemoryBackend();
+  const store = createDomainStore(backend);
+  const { user } = await store.createUser('legacy-record');
+  const tables = await backend.read();
+  delete tables.users[user.userId].keyVersion; // as written by the pre-F01 store
+  await backend.write(tables);
+
+  assert.equal((await store.getUser(user.userId)).keyVersion, 1, 'derived: one key minted so far');
+  assert.ok(!('keyVersion' in (await backend.read()).users[user.userId]), 'reading does not write it back');
+  assert.deepEqual(await store.replaceKey(user.userId, { expectedKeyVersion: 2 }), { ok: false, reason: 'version_conflict' });
+  assert.equal((await store.replaceKey(user.userId, { expectedKeyVersion: 1 })).ok, true);
+  assert.equal((await backend.read()).users[user.userId].keyVersion, 2);
 });

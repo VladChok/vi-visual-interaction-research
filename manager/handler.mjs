@@ -221,7 +221,10 @@ async function routeApi(url, request, store) {
     }
 
     if (action === 'replace-key') {
-      const result = await store.replaceKey(userId);
+      // The local store needs the version it is replacing (compare-and-swap,
+      // F01); the DO adapter reads and passes it itself.
+      const current = typeof store.getUser === 'function' ? await store.getUser(userId) : null;
+      const result = await store.replaceKey(userId, current ? { expectedKeyVersion: current.keyVersion } : undefined);
       if (!result.ok) {
         // Local store reports `reason`, the DO adapter `error` (M-06: an
         // expired key is never silently re-issued).

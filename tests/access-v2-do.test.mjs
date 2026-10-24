@@ -4,6 +4,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -377,6 +378,57 @@ test('M-06 4. concurrent replacements of a limited key: exactly one wins, it kee
   const rows = await deadlines('CLOCKED_USER', userId);
   assert.equal(rows.filter(r => r.status === 'unused' || r.status === 'claimed').length, 1);
   assert.equal(rows.at(-1).expires_at, original);
+});
+
+// ---- P2.4-C-FINAL F02: the deadline is judged by a clock read inside the transaction
+
+test('F02 5. replaceKey: a deadline crossed between request start and the transaction refuses the replacement; CAS and keys untouched', async () => {
+  const { userId, stub } = await createUser('CLOCKED_USER', { keyTtlSeconds: 60 });
+  const before = await deadlines('CLOCKED_USER', userId);
+
+  // Still inside the deadline when the transaction runs → allowed, exact deadline kept.
+  await stub.jumpClockAtNextTransaction(30_000);
+  assert.equal((await stub.replaceKey({ expectedKeyVersion: 1 })).ok, true);
+  const afterOk = await deadlines('CLOCKED_USER', userId);
+  assert.equal(afterOk.at(-1).expires_at, before[0].expires_at);
+
+  // The pre-transaction work happens before the deadline, the transaction after it.
+  await stub.jumpClockAtNextTransaction(31_000);
+  assert.deepEqual(await stub.replaceKey({ expectedKeyVersion: 2 }), { ok: false, reason: 'key_expired' });
+  assert.deepEqual(await deadlines('CLOCKED_USER', userId), afterOk, 'nothing written');
+  assert.equal((await stub.getState()).user.keyVersion, 2, 'version unchanged');
+  // The CAS still applies first: a stale version is a conflict, not an expiry.
+  assert.deepEqual(await stub.replaceKey({ expectedKeyVersion: 1 }), { ok: false, reason: 'version_conflict' });
+});
+
+test('F02 5b. init: a recorded deadline crossed by the time the transaction runs mints nothing; one still ahead is used exactly', async () => {
+  const lateId = randomBytes(16).toString('base64url');
+  const late = stubFor('CLOCKED_USER', lateId);
+  const lateDeadline = Date.now() + 30_000;
+  await late.jumpClockAtNextTransaction(31_000);
+  assert.deepEqual(await late.init(lateId, 'late', { keyExpiresAt: lateDeadline }), { ok: false, reason: 'key_ttl_elapsed' });
+  assert.equal(await late.getState(), null, 'the object was not initialised');
+
+  const onTimeId = randomBytes(16).toString('base64url');
+  const onTime = stubFor('CLOCKED_USER', onTimeId);
+  const deadline = Date.now() + 30_000;
+  await onTime.jumpClockAtNextTransaction(29_000);
+  assert.equal((await onTime.init(onTimeId, 'on-time', { keyExpiresAt: deadline })).ok, true);
+  assert.equal((await deadlines('CLOCKED_USER', onTimeId))[0].expires_at, deadline, 'exact ms deadline');
+  assert.deepEqual(await onTime.init(onTimeId, 'x', { keyExpiresAt: deadline, keyTtlSeconds: 60 }), { ok: false, reason: 'invalid_ttl' });
+});
+
+test('F02. no transaction callback in AccessUser is async (nothing awaits inside transactionSync)', () => {
+  const source = fs.readFileSync(path.join(root, 'worker', 'v2', 'do', 'AccessUser.mjs'), 'utf8');
+  assert.doesNotMatch(source, /#tx\(\s*async/);
+  assert.doesNotMatch(source, /transactionSync\(\s*async/);
+  for (const method of ['async init(', 'async replaceKey(']) {
+    const body = source.slice(source.indexOf(method), source.indexOf('\n  }\n', source.indexOf(method)));
+    const tx = body.slice(body.indexOf('this.#tx(() => {'));
+    assert.ok(tx.length > 0, `${method} uses #tx`);
+    assert.match(tx.slice(0, 400), /const now = this\.now\(\);/, `${method} reads the clock inside the transaction`);
+    assert.doesNotMatch(tx, /\bawait\b/, `${method} awaits nothing inside the transaction`);
+  }
 });
 
 test('missing ROUTING_SECRET fails closed', async () => {

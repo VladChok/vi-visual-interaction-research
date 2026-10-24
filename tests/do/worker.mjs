@@ -11,13 +11,33 @@ import { AccessUser } from '../../worker/v2/do/AccessUser.mjs';
 const BINDINGS = new Set(['USER', 'CLOCKED_USER']);
 const METHODS = new Set([
   'init', 'authenticate', 'validateSession', 'logout', 'revokeSession', 'revokeKey',
-  'resetDevice', 'replaceKey', 'setStatus', 'getState', 'advanceClock',
+  'resetDevice', 'replaceKey', 'setStatus', 'getState', 'advanceClock', 'jumpClockAtNextTransaction',
 ]);
 
 export { AccessUser };
 
 export class ClockedAccessUser extends AccessUser {
   #offsetMs = 0;
+  #jumpAtNextTransactionMs = 0;
+
+  constructor(ctx, env) {
+    super(ctx, env);
+    // Test seam for P2.4-C-FINAL F02: lets time pass exactly at the moment a
+    // transaction starts — after all the pre-transaction async work — so a
+    // test can prove the deadline is judged by a clock read INSIDE it.
+    const storage = ctx.storage;
+    const transactionSync = storage.transactionSync.bind(storage);
+    Object.defineProperty(storage, 'transactionSync', {
+      configurable: true,
+      value: (fn) => transactionSync(() => {
+        if (this.#jumpAtNextTransactionMs) {
+          this.#offsetMs += this.#jumpAtNextTransactionMs;
+          this.#jumpAtNextTransactionMs = 0;
+        }
+        return fn();
+      }),
+    });
+  }
 
   now() {
     return Date.now() + this.#offsetMs;
@@ -27,6 +47,11 @@ export class ClockedAccessUser extends AccessUser {
   advanceClock(ms) {
     this.#offsetMs += ms;
     return this.#offsetMs;
+  }
+
+  jumpClockAtNextTransaction(ms) {
+    this.#jumpAtNextTransactionMs = ms;
+    return ms;
   }
 }
 

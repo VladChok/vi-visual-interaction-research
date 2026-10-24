@@ -118,9 +118,11 @@ export class AccessUser extends DurableObject {
       const rawKey = formatKey(userId, tag, newSecret());
       const digest = await sha256Hex(rawKey);
       const keyId = randomToken(12);
-      const now = this.now();
 
       return this.#tx(() => {
+        // F02: the clock that decides the deadline is read here, inside the
+        // synchronous transaction — not before the awaits above.
+        const now = this.now();
         if (this.#userRow()) return { ok: false, reason: 'already_initialized' };
         if (keyExpiresAt !== null && keyExpiresAt <= now) return { ok: false, reason: 'key_ttl_elapsed' };
         this.sql.exec(
@@ -293,9 +295,11 @@ export class AccessUser extends DurableObject {
       const rawKey = formatKey(self.user_id, tag, newSecret());
       const digest = await sha256Hex(rawKey);
       const keyId = randomToken(12);
-      const now = this.now();
 
       return this.#tx(() => {
+        // F02: read inside the synchronous transaction, so the deadline is
+        // judged at the moment the new key is actually written.
+        const now = this.now();
         const user = this.#userRow();
         if (user.key_version !== expectedKeyVersion) return { ok: false, reason: 'version_conflict' };
         // P2.4-C M-06: a replacement never outlives the key it replaces. The
