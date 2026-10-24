@@ -7,8 +7,10 @@
     "dev": "node scripts/build-site.mjs && node scripts/serve-site.mjs",
     "preview": "node scripts/serve-site.mjs",
     "dev:worker": "node scripts/serve-worker.mjs",
+    "dev:worker-v2": "node scripts/serve-worker-v2.mjs",
     "keys": "node scripts/manage-keys.mjs",
-    "test": "node scripts/validate.mjs && node --test tests/site.test.mjs && node --test tests/worker.test.mjs"
+    "manager": "node manager/server.mjs",
+    "test": "node scripts/validate.mjs && node --test tests/site.test.mjs && node --test tests/worker.test.mjs && node --test tests/access-v2.test.mjs && node --test tests/manager.test.mjs"
   },
   "engines": { "node": ">=18" }
 }

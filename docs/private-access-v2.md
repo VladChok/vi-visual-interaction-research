@@ -1,0 +1,88 @@
+# VI Access v0.2 (local implementation)
+
+Builds on [Private Access v0.1](private-access.md), which keeps running unmodified in parallel — see **Migration** below. v0.2 replaces the flat key→session model with a `USER / KEY / DEVICE / SESSION` domain, an atomic claim, and single-active-session enforcement, plus a local OWNER dashboard (**VI Access Manager**). No Cloudflare account, Durable Objects namespace, secret, DNS record, or deploy was created or touched while building this.
+
+## Why v0.1's files are untouched
+
+v0.1's test suite (`tests/worker.test.mjs`) encodes a simple key→session KV contract that is structurally incompatible with the richer v0.2 domain model. Rather than force one handler to serve two different API contracts, v0.2 lives entirely in new files (`worker/v2/`, `manager/`, new scripts, new tests) and reuses only the pure, stateless crypto helpers from `worker/auth.mjs` (`sha256Hex`, `randomToken`) — read-only, nothing in `worker/auth.mjs` was changed. This is also what the accepted migration plan calls for: v0.1 and v0.2 run side by side for parallel verification; v0.1 is disabled only by a later, separate OWNER decision.
+
+## Data model
+
+`USER { userId, label, status: active|disabled, activeSessionId, createdAt, updatedAt }`
+`KEY { keyId, userId, digest, status: unused|claimed|revoked|expired, claimedAt, expiresAt }`
+`DEVICE { deviceId, userId, boundAt, deviceKind: opaque_cookie }`
+`SESSION { sessionId, userId, deviceId, createdAt, lastSeenAt, expiresAt, status: active|replaced|revoked|expired|logged_out }`
+
+Implemented in `worker/v2/store.mjs` as `createDomainStore(backend, options)`.
+
+## Atomic claim
+
+`store.authenticate(rawKey, { deviceId })` is the single entry point for both first-claim and repeat-login:
+
+- Key `status === 'unused'` → **claim**: mint a device, create a session, flip the key to `claimed`. Any concurrent second caller will see `claimed` by the time its own turn runs and gets rejected (`device_mismatch`, since it has no matching device cookie).
+- Key `status === 'claimed'` → **repeat login**: the caller's device cookie must match the device bound at claim time, or it's rejected. On a match, a new session is issued and the previous one is immediately marked `replaced`.
+
+The whole read-check-write sequence runs inside an in-process `Mutex` (`worker/v2/store.mjs`) so two concurrent calls against the same store instance are strictly serialized — proven in `tests/access-v2.test.mjs` test 2 using a backend with an injected artificial delay (`withArtificialDelay`), so the test would fail if the Mutex were ever removed, not just "happen to pass" from incidental non-preemption.
+
+**This Mutex is a local stand-in, not a simulation of Cloudflare Durable Objects.** A real DO instance already serializes requests to itself; a DO-backed implementation (sketched, unexercised, in `worker/v2/store.doStub.mjs`) would not need this Mutex at all. Workers KV is deliberately not used as the authoritative store here — its eventual consistency cannot give the atomicity this design needs.
+
+## Device binding
+
+A device is purely an opaque random cookie (`vi2_device`, 1-year dev default `Max-Age`), set once at claim and required (by exact match) on every subsequent login with that key. No IP, no fingerprinting, no hardware id, per the accepted design. `resetDevice(userId)` clears the binding, revokes the active session, and returns the user's claimed key to `unused` so the very next login is treated as a fresh claim — explicitly an OWNER action, not something an end user can trigger (`docs/private-access-v2.md` reiterates: use **replace key**, not **reset device**, if a key is suspected leaked).
+
+## Session replacement
+
+At most one active session per user, enforced in `store.authenticate()`'s session-issuing path (`startSession`): issuing a new session always marks any existing active session `replaced` in the same mutex-guarded write. `validateSession()` also enforces both an absolute TTL and an idle TTL (`DEV_DEFAULT_SESSION_ABSOLUTE_TTL_SECONDS = 12h`, `DEV_DEFAULT_SESSION_IDLE_TTL_SECONDS = 30min` — **development defaults only, not an approved production policy**; both are constructor options on `createDomainStore`).
+
+## Access Manager
+
+`manager/server.mjs` — local-only OWNER dashboard, bound explicitly to `127.0.0.1` (never `0.0.0.0`). On startup it prints a one-time owner token and the dashboard URL:
+
+```sh
+npm run dev:worker-v2      # the v0.2 gate itself, http://127.0.0.1:4175/login
+npm run manager            # the dashboard, http://127.0.0.1:4176/ — prints the owner token to enter on its login screen
+```
+
+Screens/actions: create user + key (raw key shown once, dismiss button clears it from the page and it is never requested again), per-user table (label, user status, key status, device claimed/unclaimed, active session, last seen), revoke key, revoke session, reset device, replace key, enable/disable user. VI semantics are applied only as status-dot colors (green=active/confirmed, yellow=unused/attention, red=revoked/destructive, blue=control/navigation, orange=edit/change) — **VI MASTER itself is not touched.**
+
+### Manager security
+
+No public admin route exists. Every request is checked against the expected `Host` header (defense in depth beyond the loopback bind itself). Every `/api/*` call requires the startup owner token as a custom header `x-owner-token` — never an ambient cookie, so a third-party page cannot ride the browser's cookie jar to forge a request. Every state-changing `/api/*` call additionally requires the `Origin` header to match the manager's own origin. The token is never accepted from the URL: `GET /` serves a login screen (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`) that carries no user data, the owner enters the token in a password field, and the page checks it with `POST /api/login` (token in the header, Origin-checked). The page keeps the token in a JS variable only — no URL, `localStorage`, `sessionStorage` or cookie — so reloading the page signs out. This combination (non-ambient bearer token + Host + Origin checks) is the CSRF defense — not a textbook per-form CSRF token, but appropriate for a single-owner, loopback-only tool. See `tests/manager.test.mjs` for the checks this is verified against.
+
+## Migration (v0.1 → v0.2)
+
+1. Issue each real user a v0.2 user/key via the Access Manager.
+2. Run both gates in parallel (`4174` for v0.1, `4175` for v0.2) during dev verification — different cookie names (`vi_session`/`vi_device` vs `vi2_session`/`vi2_device`) mean they don't collide even hosted on the same origin.
+3. v0.1 keys are **not** migrated automatically — there is no code path that converts a v0.1 KV key record into a v0.2 user/key.
+4. v0.1 is disabled only by a later, separate OWNER decision — not part of this pass.
+
+## Local ports (dev only)
+
+| Port | What |
+|---|---|
+| 4173 | Existing ungated Atlas research server (`npm run dev`/`preview`) — untouched |
+| 4174 | v0.1 private-access gate (`npm run dev:worker`) |
+| 4175 | v0.2 private-access gate (`npm run dev:worker-v2`) |
+| 4176 | VI Access Manager (`npm run manager`) |
+
+## Tests
+
+`npm test` now also runs `tests/access-v2.test.mjs` (domain store + handler route tests covering atomic claim, concurrent claim, device binding, session replacement/revocation, key revocation/replacement, reset device, disabled user, expired key/session, no-plaintext-persistence) and `tests/manager.test.mjs` (loopback-bind source check, Host/Origin/owner-token gating). `tests/worker.test.mjs` (v0.1) and `tests/site.test.mjs` (Atlas) run unchanged.
+
+## QA status (Access Manager UI)
+
+Below 760px the user table switches to one card per user (column name shown per field, statuses as color + text, actions stacked full-width); the desktop table is unchanged.
+
+| Check | Result |
+|---|---|
+| Desktop visual check, 1920px | PASS |
+| Mobile local visual check, 320px — no horizontal overflow, labels readable, all actions reachable | PASS (ARCHITECT, offline preview with fake users) |
+| Independent mobile check (BROWSER / OBSERVER) | BLOCKED / PENDING — browser unavailable; a known QA limitation, not a confirmed UI defect |
+| Automated tests (`npm test`) | 50/50 pass |
+
+## Known limitations
+
+- No real Cloudflare resource exists; `worker/v2/store.doStub.mjs` is an unexercised interface sketch, not a tested production path.
+- The file-backed store (`createFileBackend`) used by the local dev server and Manager is a single JSON file with no distributed consistency properties — fine for one local OWNER, not representative of a real DO deployment.
+- The Manager's owner token is per-process-start and not rotatable without restarting it.
+- Session absolute/idle TTLs use short, explicitly-labeled dev defaults; no production TTL policy has been approved.
