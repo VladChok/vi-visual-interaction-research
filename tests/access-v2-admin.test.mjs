@@ -27,6 +27,7 @@ const ADMIN = 'http://127.0.0.1';
 // Unique, throwaway, test-only secrets for this run.
 const ADMIN_TOKEN = randomBytes(32).toString('base64url');
 const ROUTING_SECRET = randomBytes(32).toString('base64url');
+const RATE_LIMIT_SALT = randomBytes(32).toString('base64url');
 const SESSION = '__Host-vi2_session';
 const DEVICE = '__Host-vi2_device';
 const DIGEST_RE = /\b[0-9a-f]{64}\b/;
@@ -35,7 +36,7 @@ let server;
 let gateway;
 let admin;
 let atlasSample; // a slice of real private Atlas content
-const seenSecrets = new Set([ADMIN_TOKEN, ROUTING_SECRET]);
+const seenSecrets = new Set([ADMIN_TOKEN, ROUTING_SECRET, RATE_LIMIT_SALT]);
 
 before(async () => {
   server = createTestHarness({
@@ -476,4 +477,163 @@ test('16. local JSON mode is still the default and still works; DO mode needs ex
     assert.throws(() => resolveManagerBackend(bad, { readFile: tokenFile }));
   }
   assert.throws(() => resolveManagerBackend(doEnv, { readFile: () => 'short' }));
+});
+
+// ---- P2.4-B3: Admin Worker rate limiting (M-03) ----------------------------
+// The tests below reconfigure the harness, so they run last.
+
+test('P2.4-B3 4&5. admin: ADMIN_RATE_LIMIT_MODE=enforced with a missing rate-limit binding, or one whose call throws, fails closed before authenticate() ever runs', async () => {
+  const devTokenEnv = { ADMIN_AUTH_MODE: 'dev-token', ADMIN_DEV_TOKEN: ADMIN_TOKEN, ACCESS_USER: {}, ACCESS_REGISTRY: {} };
+  const req = () => new Request(ADMIN + '/admin/users', { headers: { authorization: 'Bearer ' + ADMIN_TOKEN, 'cf-connecting-ip': '203.0.113.9' } });
+
+  const missingBinding = await handleAdminRequest(req(), { ...devTokenEnv, ADMIN_RATE_LIMIT_MODE: 'enforced', RATE_LIMIT_IP_SALT: 'x'.repeat(32) });
+  assert.equal(missingBinding.status, 503);
+  assert.equal(await missingBinding.text(), JSON.stringify({ error: 'unavailable' }));
+
+  const throwingBinding = { limit: async () => { throw new Error('ratelimit backend down'); } };
+  const broken = await handleAdminRequest(req(), {
+    ...devTokenEnv, ADMIN_RATE_LIMIT_MODE: 'enforced', RATE_LIMIT_IP_SALT: 'x'.repeat(32), ADMIN_AUTH_RATE_LIMITER: throwingBinding,
+  });
+  assert.equal(broken.status, 503);
+  assert.equal(await broken.text(), JSON.stringify({ error: 'unavailable' }));
+});
+
+test('P2.4-B3 6. admin authentication remains mandatory even when the auth-attempt rate limit itself is satisfied', async () => {
+  const passingBinding = { limit: async () => ({ success: true }) };
+  const env = {
+    ADMIN_AUTH_MODE: 'dev-token', ADMIN_DEV_TOKEN: ADMIN_TOKEN, ACCESS_USER: {}, ACCESS_REGISTRY: {},
+    ADMIN_RATE_LIMIT_MODE: 'enforced', RATE_LIMIT_IP_SALT: 'x'.repeat(32), ADMIN_AUTH_RATE_LIMITER: passingBinding,
+  };
+  const noAuth = await handleAdminRequest(new Request(ADMIN + '/admin/users', { headers: { 'cf-connecting-ip': '203.0.113.9' } }), env);
+  assert.equal(noAuth.status, 401, 'being within the rate limit is not the same as being authenticated');
+});
+
+test('P2.4-B3 production enforcement: ADMIN_ENV=production cannot run with rate limiting left off, nor with it enforced but unconfigured', async () => {
+  const workingBinding = { limit: async () => ({ success: true }) };
+  const fakeRegistry = { idFromName: () => ({}), get: () => ({ list: async () => [] }) };
+  const baseEnv = { ADMIN_AUTH_MODE: 'dev-token', ADMIN_DEV_TOKEN: ADMIN_TOKEN, ACCESS_USER: {}, ACCESS_REGISTRY: fakeRegistry, ADMIN_ENV: 'production' };
+  const req = () => new Request(ADMIN + '/admin/users', { headers: { authorization: 'Bearer ' + ADMIN_TOKEN, 'cf-connecting-ip': '203.0.113.9' } });
+
+  // Production with the mode left unset (local dev's default) is rejected —
+  // "disabled" rate limiting is not a valid production configuration, even
+  // with an otherwise-working binding configured.
+  for (const mode of [undefined, 'disabled', 'local']) {
+    const res = await handleAdminRequest(req(), { ...baseEnv, ADMIN_RATE_LIMIT_MODE: mode, ADMIN_AUTH_RATE_LIMITER: workingBinding, RATE_LIMIT_IP_SALT: 'x'.repeat(32) });
+    assert.equal(res.status, 503, `ADMIN_RATE_LIMIT_MODE=${mode} must not be accepted in production`);
+    assert.equal(await res.text(), JSON.stringify({ error: 'unavailable' }));
+  }
+
+  // Production with the mode correctly "enforced" but no binding configured
+  // is also rejected — enforced-but-unconfigured is still a config error.
+  const noBinding = await handleAdminRequest(req(), { ...baseEnv, ADMIN_RATE_LIMIT_MODE: 'enforced', RATE_LIMIT_IP_SALT: 'x'.repeat(32) });
+  assert.equal(noBinding.status, 503);
+
+  // A correctly enforced + configured rate limit doesn't wrongly block a
+  // legitimate request. (ADMIN_ENV is deliberately omitted here: B2 already
+  // forbids dev-token entirely once ADMIN_ENV=production — worker/admin/auth.mjs
+  // — so combining that with dev-token would only prove B2's unrelated rule,
+  // not this one. The rejected cases above, which never reach the
+  // authenticator at all, already fully cover the production-mandatory gate
+  // itself.)
+  const working = await handleAdminRequest(req(), { ...baseEnv, ADMIN_ENV: undefined, ADMIN_RATE_LIMIT_MODE: 'enforced', ADMIN_AUTH_RATE_LIMITER: workingBinding, RATE_LIMIT_IP_SALT: 'x'.repeat(32) });
+  assert.equal(working.status, 200, 'within the (satisfied) limit, a correctly authenticated request proceeds normally');
+});
+
+test('P2.4-B3 1,2,3,7,8,9,10,11. admin rate limiting end to end: separate auth-attempt and mutation scopes, correct 429/Retry-After, reads unaffected, normal create/revoke flows still correct within the limit', async () => {
+  await server.update({
+    root,
+    workers: [
+      { configPath: 'wrangler.v2.jsonc', secrets: { ROUTING_SECRET } },
+      {
+        configPath: 'wrangler.admin.jsonc',
+        vars: { ADMIN_AUTH_MODE: 'dev-token', ADMIN_RATE_LIMIT_MODE: 'enforced' },
+        secrets: { ADMIN_DEV_TOKEN: ADMIN_TOKEN, RATE_LIMIT_IP_SALT: RATE_LIMIT_SALT },
+      },
+    ],
+  });
+  admin = server.getWorker(ADMIN_WORKER);
+  gateway = server.getWorker();
+
+  // Every request (GET included) consumes the per-IP auth-attempt budget —
+  // that is the point of throttling authentication *attempts*, not just
+  // mutations — so each phase below uses its own IP to keep the three
+  // scopes (reads-vs-mutation-bucket, mutation-limit, auth-attempt-limit)
+  // from accidentally sharing a budget and producing a false result.
+  const readsIp = '203.0.113.20';
+  const mutationIp = '203.0.113.11';
+  const authedGet = (ip) => admin.fetch(ADMIN + '/admin/users', { headers: { authorization: 'Bearer ' + ADMIN_TOKEN, 'cf-connecting-ip': ip } });
+  const createCall = (label, ip) => admin.fetch(ADMIN + '/admin/users', {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + ADMIN_TOKEN, 'cf-connecting-ip': ip, 'content-type': 'application/json' },
+    body: JSON.stringify({ label }),
+  });
+  const revokeSessionCall = (userId, ip) => admin.fetch(ADMIN + `/admin/users/${userId}/revoke-session`, {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + ADMIN_TOKEN, 'cf-connecting-ip': ip, 'content-type': 'application/json' },
+    body: '{}',
+  });
+
+  // Reads (GET) are not mutation-rate-limited: 25 of them, well past
+  // ADMIN_MUTATION_RATE_LIMIT (20), must all still succeed. (A separate IP,
+  // since each GET still counts against ITS OWN auth-attempt budget.)
+  for (let i = 0; i < 25; i++) assert.equal((await authedGet(readsIp)).status, 200, `read ${i + 1} must not consume the mutation bucket`);
+
+  // The mutation bucket is one fixed, global scope — shared by every kind of
+  // mutating call, regardless of caller IP — so it is exhausted once, in
+  // total, across this whole phase. 17 plain creates, then one create +
+  // revoke-session pair (proving a normal flow is still correct while
+  // genuinely under the limit, not just that denial works), then one more
+  // create to land exactly on the cap of 20.
+  for (let i = 0; i < 17; i++) assert.equal((await createCall('rl-test-' + i, mutationIp)).status, 201, `create ${i + 1} must still succeed within the mutation limit`);
+
+  const demoCreate = await createCall('rl-test-demo', mutationIp);
+  assert.equal(demoCreate.status, 201);
+  const demoUser = await demoCreate.json();
+  seenSecrets.add(demoUser.rawKey);
+  const demoRevoke = await revokeSessionCall(demoUser.user.userId, mutationIp);
+  assert.equal(demoRevoke.status, 404, 'the call reached runAction() correctly (no active session yet) — proving the normal flow still works within the limit');
+
+  const finalCreate = await createCall('rl-test-final', mutationIp);
+  assert.equal(finalCreate.status, 201, 'the 20th mutating call lands exactly on the limit and must still succeed');
+  const finalUser = await finalCreate.json();
+  seenSecrets.add(finalUser.rawKey);
+
+  // ...the 21st mutating call of ANY kind — even a different action — is 429.
+  const overCreate = await createCall('rl-test-over', mutationIp);
+  assert.equal(overCreate.status, 429);
+  assert.equal(overCreate.headers.get('retry-after'), '60');
+  const overText = await overCreate.text();
+  assert.equal(overText, JSON.stringify({ error: 'rate_limited' }));
+  assert.ok(!overText.includes(ADMIN_TOKEN) && !overText.includes(RATE_LIMIT_SALT) && !overText.includes(mutationIp));
+
+  const overRevoke = await revokeSessionCall(finalUser.user.userId, mutationIp);
+  assert.equal(overRevoke.status, 429, 'a different mutating action shares the same exhausted bucket');
+
+  // Reads still work even while the mutation bucket is exhausted.
+  assert.equal((await authedGet(readsIp)).status, 200);
+
+  // The auth-attempt scope is separate from the mutation scope: a flood of
+  // WRONG-token requests (rejected before route() ever runs, so they never
+  // touch the mutation bucket) exhausts ADMIN_AUTH_RATE_LIMIT (30) on its own.
+  const authIp = '198.51.100.12';
+  let authLimited = null;
+  for (let i = 0; i < 35 && !authLimited; i++) {
+    const res = await admin.fetch(ADMIN + '/admin/users', { headers: { authorization: 'Bearer wrong-token-value', 'cf-connecting-ip': authIp } });
+    if (res.status === 429) authLimited = res;
+    else assert.equal(res.status, 401);
+  }
+  assert.ok(authLimited, 'the auth-attempt limit must eventually trigger on its own IP/scope');
+  assert.equal(authLimited.headers.get('retry-after'), '60');
+
+  // Restore the original (no-rate-limit) harness config, as a safety net for
+  // anything declared after this test.
+  await server.update({
+    root,
+    workers: [
+      { configPath: 'wrangler.v2.jsonc', secrets: { ROUTING_SECRET } },
+      { configPath: 'wrangler.admin.jsonc', vars: { ADMIN_AUTH_MODE: 'dev-token' }, secrets: { ADMIN_DEV_TOKEN: ADMIN_TOKEN } },
+    ],
+  });
+  admin = server.getWorker(ADMIN_WORKER);
+  gateway = server.getWorker();
 });

@@ -29,5 +29,18 @@
   },
   "durable_objects": {
     "bindings": [{ "name": "ACCESS_USER", "class_name": "AccessUser" }]
-  }
+  },
+  // P2.4-B3: Cloudflare's native Workers Rate Limiting binding (M-03) —
+  // never a Workers KV counter, never a process-local one. `namespace_id`
+  // is a locally-chosen label, not a real Cloudflare-issued id: this
+  // config is never deployed (no account_id, no routes, workers_dev/
+  // preview_urls both false, same as the rest of this file), and the local
+  // Wrangler/Miniflare runtime emulates the binding itself for dev and
+  // tests. Declaring it here is a no-op at runtime unless
+  // GATEWAY_RATE_LIMIT_MODE=enforced (worker/rateLimit.mjs) also sets it in
+  // motion — mandatory, not optional, once GATEWAY_ENV=production is also
+  // set — see docs/private-access-v2.md, "P2.4-B3".
+  "ratelimits": [
+    { "name": "LOGIN_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
+  ]
 }

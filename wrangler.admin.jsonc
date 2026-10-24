@@ -14,6 +14,12 @@
 // See docs/private-access-v2.md, "P2.4-B2 — Cloudflare Access production
 // authenticator", for what these mean and the Access application/Service
 // Auth policy contract that must exist on the Cloudflare side first.
+//
+// ADMIN_RATE_LIMIT_MODE=enforced (P2.4-B3) needs RATE_LIMIT_IP_SALT (a
+// secret, >= 32 chars, also never written here) plus the two `ratelimits`
+// bindings below — mandatory, not optional, once ADMIN_ENV=production is
+// also set (the same flag that already forbids dev-token mode there). See
+// docs/private-access-v2.md, "P2.4-B3".
 {
   "name": "vi-atlas-access-admin",
   "main": "./worker/admin/entry.mjs",
@@ -31,5 +37,13 @@
       // storage stay owned by the gateway Worker (vi-atlas-access-v2).
       { "name": "ACCESS_USER", "class_name": "AccessUser", "script_name": "vi-atlas-access-v2" }
     ]
-  }
+  },
+  // Cloudflare's native Workers Rate Limiting binding (M-03) — see the same
+  // note in wrangler.v2.jsonc: `namespace_id` is a local label, not a real
+  // Cloudflare-issued id, and this is a no-op unless ADMIN_RATE_LIMIT_MODE
+  // is explicitly "enforced".
+  "ratelimits": [
+    { "name": "ADMIN_AUTH_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } },
+    { "name": "ADMIN_MUTATION_RATE_LIMITER", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } }
+  ]
 }

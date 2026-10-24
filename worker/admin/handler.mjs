@@ -16,14 +16,31 @@
 // AccessUser object. Responses are allow-listed projections: no digests, no
 // session or device tokens, no internal session/device ids. Only create and
 // replace-key return a raw key, exactly once.
+//
+// P2.4-B3: two independent, no-op-unless-enforced rate limits (M-03):
+// ADMIN_AUTH_RATE_LIMITER throttles authentication *attempts* (before
+// authenticate() runs — win or lose, an attempt is an attempt), keyed by a
+// salted hash of the caller's IP; ADMIN_MUTATION_RATE_LIMITER throttles the
+// DO-mutating routes only (create, revoke-*, reset-device, replace-key,
+// status), keyed by a fixed scope — there is exactly one legitimate caller
+// (the Manager's service identity) for this Worker, so the thing being
+// bounded is total mutation volume, not any one caller's share of it.
 import { createAdminAuthenticator } from './auth.mjs';
 import { randomToken } from '../auth.mjs';
 import { isUserId } from '../v2/do/keyFormat.mjs';
+import { checkRateLimit, hashedIpKey } from '../rateLimit.mjs';
 
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const MAX_BODY_BYTES = 4096;
 const MAX_LABEL_LENGTH = 200;
 const ACTIONS = new Set(['revoke-key', 'revoke-session', 'reset-device', 'replace-key', 'status']);
+// Not forwarded to either binding call below — the real, documented
+// contract fixes limit/period via wrangler.admin.jsonc's `ratelimits[].simple`
+// at binding-creation time, not per call. Exported so a test can assert
+// these values still match that config.
+export const ADMIN_AUTH_RATE_LIMIT = 30; // dev default, not an approved production policy
+export const ADMIN_MUTATION_RATE_LIMIT = 20;
+export const ADMIN_RATE_PERIOD_SECONDS = 60;
 
 // authenticatorOverrides is test-only (never passed by worker/admin/entry.mjs
 // in production): it lets tests inject a JWKS fetch stub and a short cache/
@@ -33,17 +50,49 @@ const ACTIONS = new Set(['revoke-key', 'revoke-session', 'reset-device', 'replac
 export async function handleAdminRequest(request, env, authenticatorOverrides = {}) {
   let response;
   try {
-    const authenticator = createAdminAuthenticator(env, authenticatorOverrides);
-    if (!env.ACCESS_USER || !env.ACCESS_REGISTRY) throw new Error('admin_unconfigured');
-    response = (await authenticator.authenticate(request))
-      ? await route(request, env)
-      : json({ error: 'unauthorized' }, 401);
+    // A production deployment (ADMIN_ENV=production — the same flag that
+    // already forbids dev-token mode there, worker/admin/auth.mjs) must not
+    // be able to run with rate limiting silently off: the mode has to be
+    // explicitly "enforced" too, or every rate-limit-gated path below fails
+    // closed before anything else runs — authenticate(), route(), and both
+    // limiters. Outside production, "no rate-limit mode set" stays a
+    // legitimate, working configuration (local/dev, unchanged since P2.4-B3).
+    if (env.ADMIN_ENV === 'production' && env.ADMIN_RATE_LIMIT_MODE !== 'enforced') {
+      throw new Error('rate_limiting_required_in_production');
+    }
+    const authRateLimit = await checkRateLimit({
+      mode: env.ADMIN_RATE_LIMIT_MODE,
+      binding: env.ADMIN_AUTH_RATE_LIMITER,
+      key: await hashedIpKey(request, env.RATE_LIMIT_IP_SALT, 'admin_auth'),
+      period: ADMIN_RATE_PERIOD_SECONDS,
+    });
+    if (!authRateLimit.allowed) {
+      // A rate-limited or misconfigured limiter must deny before
+      // authenticate() ever runs — that is the whole point of throttling
+      // authentication *attempts* rather than only successes.
+      response = authRateLimit.reason === 'limited' ? rateLimited(authRateLimit.retryAfterSeconds) : json({ error: 'unavailable' }, 503);
+    } else {
+      const authenticator = createAdminAuthenticator(env, authenticatorOverrides);
+      if (!env.ACCESS_USER || !env.ACCESS_REGISTRY) throw new Error('admin_unconfigured');
+      response = (await authenticator.authenticate(request))
+        ? await route(request, env)
+        : json({ error: 'unauthorized' }, 401);
+    }
   } catch {
     response = json({ error: 'unavailable' }, 503);
   }
   response.headers.set('cache-control', 'private, no-store');
   response.headers.set('x-content-type-options', 'nosniff');
   return response;
+}
+
+async function checkMutationRateLimit(env) {
+  return checkRateLimit({
+    mode: env.ADMIN_RATE_LIMIT_MODE,
+    binding: env.ADMIN_MUTATION_RATE_LIMITER,
+    key: 'admin_mutations', // one fixed scope: bounds total mutation volume, not any one caller
+    period: ADMIN_RATE_PERIOD_SECONDS,
+  });
 }
 
 async function route(request, env) {
@@ -53,7 +102,11 @@ async function route(request, env) {
 
   if (parts.length === 2) {
     if (request.method === 'GET') return json({ users: await listUsers(env, registry) });
-    if (request.method === 'POST') return createUser(request, env, registry);
+    if (request.method === 'POST') {
+      const rateLimit = await checkMutationRateLimit(env);
+      if (!rateLimit.allowed) return rateLimit.reason === 'limited' ? rateLimited(rateLimit.retryAfterSeconds) : json({ error: 'unavailable' }, 503);
+      return createUser(request, env, registry);
+    }
     return methodNotAllowed('GET, POST');
   }
 
@@ -70,6 +123,8 @@ async function route(request, env) {
   const action = parts[3];
   if (!ACTIONS.has(action)) return json({ error: 'not_found' }, 404);
   if (request.method !== 'POST') return methodNotAllowed('POST');
+  const rateLimit = await checkMutationRateLimit(env);
+  if (!rateLimit.allowed) return rateLimit.reason === 'limited' ? rateLimited(rateLimit.retryAfterSeconds) : json({ error: 'unavailable' }, 503);
   const body = await readJson(request);
   if (body === BODY_OVERSIZED) return payloadTooLarge();
   if (body === BODY_MALFORMED) return invalidJson();
@@ -233,6 +288,15 @@ function payloadTooLarge() {
 
 function invalidJson() {
   return json({ error: 'invalid_json' }, 400);
+}
+
+// retryAfterSeconds is the limiter's own window size — the binding doesn't
+// expose exactly when a bucket clears, but the window is guaranteed to have
+// rolled over by then, so it never understates the wait.
+function rateLimited(retryAfterSeconds) {
+  const response = json({ error: 'rate_limited' }, 429);
+  response.headers.set('retry-after', String(retryAfterSeconds));
+  return response;
 }
 
 function methodNotAllowed(allow) {

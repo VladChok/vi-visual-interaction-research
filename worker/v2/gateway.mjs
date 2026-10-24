@@ -13,14 +13,27 @@
 // session validated in its Durable Object. Every response leaves through
 // withSecurityHeaders() with `Cache-Control: private, no-store`. Any storage
 // or configuration failure becomes a generic 503 — never assets.
+//
+// P2.4-B3: POST /auth/login is additionally rate-limited (worker/rateLimit.mjs,
+// M-03) — a no-op unless GATEWAY_RATE_LIMIT_MODE=enforced, in which case a
+// missing LOGIN_RATE_LIMITER binding or RATE_LIMIT_IP_SALT fails closed the
+// same way a missing routing secret does.
 import { loginPageHtml } from '../loginPage.mjs';
 import { parseCookie } from './cookies.mjs';
 import { createDurableObjectStore } from './doStore.mjs';
+import { checkRateLimit, hashedIpKey } from '../rateLimit.mjs';
 
 export const SESSION_COOKIE = '__Host-vi2_session';
 export const DEVICE_COOKIE = '__Host-vi2_device';
 const DEVICE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365; // dev default, OPEN decision 10.3
 const MAX_LOGIN_BODY_BYTES = 4096;
+// Not forwarded to the binding call (worker/rateLimit.mjs) — the real,
+// documented contract fixes limit/period via wrangler.v2.jsonc's
+// `ratelimits[].simple` at binding-creation time, not per call. Exported so
+// a test can assert this value still matches that config, since nothing at
+// runtime enforces the two staying in sync otherwise.
+export const LOGIN_RATE_LIMIT = 10; // dev default, not an approved production policy
+export const LOGIN_RATE_PERIOD_SECONDS = 60;
 
 // `__Host-` requires Secure, Path=/ and no Domain: the cookie cannot be set or
 // shadowed by a subdomain or an insecure response (session fixation guard).
@@ -69,6 +82,26 @@ async function route(request, env) {
 
 async function login(request, env, url) {
   if (!isSameOrigin(request, url)) return json({ error: 'forbidden' }, 403);
+
+  // A production deployment (GATEWAY_ENV=production) must not be able to run
+  // with rate limiting silently off: the mode has to be explicitly
+  // "enforced" there too, or this fails closed exactly like a missing
+  // binding would. Only outside production is "no rate-limit mode set" a
+  // legitimate, working configuration (local/dev, unchanged since P2.4-B3).
+  if (env.GATEWAY_ENV === 'production' && env.GATEWAY_RATE_LIMIT_MODE !== 'enforced') {
+    return json({ error: 'unavailable' }, 503);
+  }
+  const rateLimit = await checkRateLimit({
+    mode: env.GATEWAY_RATE_LIMIT_MODE,
+    binding: env.LOGIN_RATE_LIMITER,
+    key: await hashedIpKey(request, env.RATE_LIMIT_IP_SALT, 'login'),
+    period: LOGIN_RATE_PERIOD_SECONDS,
+  });
+  if (!rateLimit.allowed) {
+    if (rateLimit.reason === 'limited') return rateLimited(rateLimit.retryAfterSeconds);
+    return json({ error: 'unavailable' }, 503); // misconfigured or unreachable limiter: fail closed, never skip the check
+  }
+
   const store = createDurableObjectStore(env);
   const rawKey = await readKeyFromBody(request);
   if (rawKey === BODY_OVERSIZED) return payloadTooLarge();
@@ -170,6 +203,15 @@ function invalidKey() {
 
 function payloadTooLarge() {
   return json({ error: 'payload_too_large' }, 413);
+}
+
+// retryAfterSeconds is the limiter's own window size: the exact moment a
+// caller's bucket clears isn't exposed by the binding, but the window is
+// guaranteed to have rolled over by then, so it never understates the wait.
+function rateLimited(retryAfterSeconds) {
+  const response = json({ error: 'rate_limited' }, 429);
+  response.headers.set('retry-after', String(retryAfterSeconds));
+  return response;
 }
 
 function unauthorized(request, hadSessionCookie) {

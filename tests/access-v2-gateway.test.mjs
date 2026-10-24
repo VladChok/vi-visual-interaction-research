@@ -20,6 +20,8 @@ const CONFIG = 'wrangler.v2.jsonc';
 const ORIGIN = 'https://atlas.test';
 // Fake, test-only value — not a real secret, used nowhere else.
 const TEST_ROUTING_SECRET = 'test-only-routing-secret-for-gateway-tests';
+// Fake, test-only value — not a real secret, used nowhere else.
+const TEST_RATE_LIMIT_SALT = 'test-only-rate-limit-salt-for-gateway-tests-0';
 const SESSION = '__Host-vi2_session';
 const DEVICE = '__Host-vi2_device';
 
@@ -472,4 +474,120 @@ test('13. storage faults fail closed with a generic 503 and no assets', async ()
   await assertDenied(await get('/index.html', { cookie: other.cookie }), [503]);
   await assertDenied((await login(other.rawKey)).res, [503]);
   assert.equal((await get('/login')).status, 200, 'the login page itself needs no storage');
+});
+
+function loginAttempt(key, { origin = ORIGIN, ip } = {}) {
+  return server.fetch(ORIGIN + '/auth/login', {
+    method: 'POST',
+    redirect: 'manual',
+    headers: {
+      'content-type': 'application/json',
+      ...(origin ? { origin } : {}),
+      ...(ip ? { 'cf-connecting-ip': ip } : {}),
+    },
+    body: JSON.stringify({ key }),
+  });
+}
+
+test('P2.4-B3 4&5. gateway: GATEWAY_RATE_LIMIT_MODE=enforced with a missing rate-limit binding, or one whose call throws, fails closed — never falls through to the key check', async () => {
+  const { handleGatewayRequest } = await import('../worker/v2/gateway.mjs');
+  const baseEnv = {
+    ACCESS_USER: { idFromName: () => ({}), get: () => ({ authenticate: async () => { throw new Error('must not be reached'); } }) },
+    ROUTING_SECRET: TEST_ROUTING_SECRET,
+    GATEWAY_RATE_LIMIT_MODE: 'enforced',
+    RATE_LIMIT_IP_SALT: TEST_RATE_LIMIT_SALT,
+  };
+  const req = () => new Request(ORIGIN + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: ORIGIN, 'cf-connecting-ip': '203.0.113.9' },
+    body: JSON.stringify({ key: 'irrelevant' }),
+  });
+
+  const missingBinding = await handleGatewayRequest(req(), baseEnv);
+  assert.equal(missingBinding.status, 503);
+  assert.equal(missingBinding.headers.get('cache-control'), 'private, no-store');
+  assert.equal(await missingBinding.text(), JSON.stringify({ error: 'unavailable' }));
+
+  const throwingBinding = await handleGatewayRequest(req(), { ...baseEnv, LOGIN_RATE_LIMITER: { limit: async () => { throw new Error('ratelimit backend down'); } } });
+  assert.equal(throwingBinding.status, 503);
+  assert.equal(await throwingBinding.text(), JSON.stringify({ error: 'unavailable' }));
+});
+
+test('P2.4-B3 production enforcement: GATEWAY_ENV=production cannot run with rate limiting left off, nor with it enforced but unconfigured', async () => {
+  const { handleGatewayRequest } = await import('../worker/v2/gateway.mjs');
+  const workingBinding = { limit: async () => ({ success: true }) };
+  const baseEnv = {
+    ACCESS_USER: { idFromName: () => ({}), get: () => ({ authenticate: async () => { throw new Error('must not be reached') } }) },
+    ROUTING_SECRET: TEST_ROUTING_SECRET,
+    GATEWAY_ENV: 'production',
+  };
+  const req = () => new Request(ORIGIN + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: ORIGIN, 'cf-connecting-ip': '203.0.113.9' },
+    body: JSON.stringify({ key: 'irrelevant' }),
+  });
+
+  // Production with the mode left unset (local dev's default) is rejected —
+  // "disabled" rate limiting is not a valid production configuration.
+  for (const mode of [undefined, 'disabled', 'local']) {
+    const res = await handleGatewayRequest(req(), { ...baseEnv, GATEWAY_RATE_LIMIT_MODE: mode, LOGIN_RATE_LIMITER: workingBinding, RATE_LIMIT_IP_SALT: TEST_RATE_LIMIT_SALT });
+    assert.equal(res.status, 503, `GATEWAY_RATE_LIMIT_MODE=${mode} must not be accepted in production, even with a working binding`);
+    assert.equal(await res.text(), JSON.stringify({ error: 'unavailable' }));
+  }
+
+  // Production with the mode correctly "enforced" but no binding configured
+  // is also rejected — enforced-but-unconfigured is still a config error.
+  const noBinding = await handleGatewayRequest(req(), { ...baseEnv, GATEWAY_RATE_LIMIT_MODE: 'enforced', RATE_LIMIT_IP_SALT: TEST_RATE_LIMIT_SALT });
+  assert.equal(noBinding.status, 503);
+
+  // A correctly enforced + configured production setup is unaffected: the
+  // request must actually reach the key check — so this one call needs a
+  // non-throwing DO stub, unlike baseEnv's (which exists specifically to
+  // prove the DO is never touched in the rejected cases above).
+  const reachableEnv = { ...baseEnv, ACCESS_USER: { idFromName: () => ({}), get: () => ({ authenticate: async () => ({ ok: false }) }) } };
+  const working = await handleGatewayRequest(req(), { ...reachableEnv, GATEWAY_RATE_LIMIT_MODE: 'enforced', LOGIN_RATE_LIMITER: workingBinding, RATE_LIMIT_IP_SALT: TEST_RATE_LIMIT_SALT });
+  assert.equal(working.status, 401, 'within the (satisfied) limit, the request reaches the normal key check');
+});
+
+test('P2.4-B3 1,2,6,7,9,10,11. login rate limiting: unenforced mode is unaffected; enforced mode allows up to the limit per IP, 429s beyond it with Retry-After, never leaks the salt/IP, and the session gate is untouched', async () => {
+  // Mode unset (every earlier test in this file ran this way): identical to
+  // P2.4-B1/B2 behavior, proving existing local development needs no change.
+  await startHarness({ secrets: { ROUTING_SECRET: TEST_ROUTING_SECRET } });
+  const unaffected = await newUser();
+  assert.equal((await login(unaffected.rawKey)).res.status, 302);
+
+  await startHarness({
+    secrets: { ROUTING_SECRET: TEST_ROUTING_SECRET, RATE_LIMIT_IP_SALT: TEST_RATE_LIMIT_SALT },
+    vars: { GATEWAY_RATE_LIMIT_MODE: 'enforced' },
+  });
+
+  const ip = '203.0.113.9';
+  // LOGIN_RATE_LIMIT = 10 per 60s (worker/v2/gateway.mjs): the first 10
+  // attempts from this IP must still reach the key check (401, wrong key) —
+  // rate limiting must never substitute for, or short-circuit, that check.
+  for (let i = 0; i < 10; i++) {
+    const res = await loginAttempt('definitely-wrong-key', { ip });
+    assert.equal(res.status, 401, `attempt ${i + 1} must still reach the key check, not be rate-limited yet`);
+  }
+  const limited = await loginAttempt('definitely-wrong-key', { ip });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get('retry-after'), '60');
+  assert.equal(limited.headers.get('cache-control'), 'private, no-store');
+  const limitedBody = await limited.text();
+  assert.equal(limitedBody, JSON.stringify({ error: 'rate_limited' }));
+  assert.ok(!limitedBody.includes(TEST_RATE_LIMIT_SALT) && !limitedBody.includes(ip), 'no secret or IP must ever appear in a rate-limit response');
+
+  // A legitimate login from the SAME (now-limited) IP is also denied — the
+  // limiter gates the endpoint, not just wrong keys.
+  const legit = await newUser();
+  assert.equal((await loginAttempt(legit.rawKey, { ip })).status, 429);
+
+  // A different source IP is an entirely different bucket.
+  const otherIp = '198.51.100.7';
+  const fromOtherIp = await loginAttempt('definitely-wrong-key', { ip: otherIp });
+  assert.equal(fromOtherIp.status, 401, 'a different source IP must not share the limited bucket');
+
+  // The session gate itself is completely unaffected by any of this: an
+  // unauthenticated GET for a protected asset still redirects to /login.
+  await assertDenied(await get('/style.css'), [302]);
 });
