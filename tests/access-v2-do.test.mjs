@@ -320,6 +320,65 @@ test('no plaintext keys, session tokens or device tokens are persisted or logged
   }
 });
 
+// ---- P2.4-C M-06: replace-key never extends a key's lifetime ----------------
+
+async function deadlines(binding, userId) {
+  const sql = await storageFor(binding, userId);
+  return sql.exec('SELECT version, status, expires_at FROM key ORDER BY version');
+}
+
+test('M-06 1, 7. a limited key is replaced with the identical absolute deadline, again and again; an explicit TTL can only shorten it', async () => {
+  const { userId, stub } = await createUser('CLOCKED_USER', { keyTtlSeconds: 3600 });
+  const [{ expires_at: original }] = await deadlines('CLOCKED_USER', userId);
+  assert.ok(Number.isInteger(original));
+
+  for (let version = 1; version <= 3; version++) {
+    await stub.advanceClock(10 * MINUTE);
+    const replaced = await stub.replaceKey({ expectedKeyVersion: version });
+    assert.equal(replaced.ok, true);
+    const rows = await deadlines('CLOCKED_USER', userId);
+    assert.equal(rows.at(-1).expires_at, original, `replacement ${version} keeps the exact deadline (ms)`);
+    assert.ok(rows.every(r => r.expires_at === original), 'no key ever gets a later deadline');
+  }
+
+  const longer = await stub.replaceKey({ expectedKeyVersion: 4, ttlSeconds: 24 * 3600 });
+  assert.equal(longer.ok, true);
+  assert.equal((await deadlines('CLOCKED_USER', userId)).at(-1).expires_at, original, 'a longer explicit TTL is capped');
+  const shorter = await stub.replaceKey({ expectedKeyVersion: 5, ttlSeconds: 60 });
+  assert.equal(shorter.ok, true);
+  const shortened = (await deadlines('CLOCKED_USER', userId)).at(-1).expires_at;
+  assert.ok(shortened < original, 'a shorter explicit TTL shortens it');
+});
+
+test('M-06 2. an unlimited key stays unlimited after replacement', async () => {
+  const { userId, stub } = await createUser('CLOCKED_USER');
+  await stub.advanceClock(60 * MINUTE);
+  assert.equal((await stub.replaceKey({ expectedKeyVersion: 1 })).ok, true);
+  assert.deepEqual((await deadlines('CLOCKED_USER', userId)).map(r => r.expires_at), [null, null]);
+});
+
+test('M-06 3. once the deadline has passed, replacement is refused and nothing changes', async () => {
+  const { userId, stub, rawKey } = await createUser('CLOCKED_USER', { keyTtlSeconds: 60 });
+  const login = await stub.authenticate(rawKey, null);
+  assert.equal(login.ok, true);
+  const before = await deadlines('CLOCKED_USER', userId);
+  await stub.advanceClock(61_000);
+  assert.deepEqual(await stub.replaceKey({ expectedKeyVersion: 1 }), { ok: false, reason: 'key_expired' });
+  assert.deepEqual(await deadlines('CLOCKED_USER', userId), before, 'no new key, no revocation, no version bump');
+  assert.equal((await stub.getState()).user.keyVersion, 1);
+});
+
+test('M-06 4. concurrent replacements of a limited key: exactly one wins, it keeps the deadline, one live key remains', async () => {
+  const { userId, stub } = await createUser('CLOCKED_USER', { keyTtlSeconds: 3600 });
+  const [{ expires_at: original }] = await deadlines('CLOCKED_USER', userId);
+  const results = await Promise.all(Array.from({ length: 5 }, () => stub.replaceKey({ expectedKeyVersion: 1 })));
+  assert.equal(results.filter(r => r.ok).length, 1);
+  for (const loser of results.filter(r => !r.ok)) assert.equal(loser.reason, 'version_conflict');
+  const rows = await deadlines('CLOCKED_USER', userId);
+  assert.equal(rows.filter(r => r.status === 'unused' || r.status === 'claimed').length, 1);
+  assert.equal(rows.at(-1).expires_at, original);
+});
+
 test('missing ROUTING_SECRET fails closed', async () => {
   await server.update({ root, workers: [{ configPath: CONFIG, secrets: {} }] });
   worker = server.getWorker();

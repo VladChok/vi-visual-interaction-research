@@ -121,12 +121,14 @@ export function createDomainStore(backend, options = {}) {
     return session;
   }
 
-  async function mintKey(tables, userId, ttlSecondsOverride) {
+  async function mintKey(tables, userId, ttlSecondsOverride, fixed = {}) {
     const rawKey = randomToken(24);
     const digest = await sha256Hex(rawKey);
     const keyId = randomToken(12);
     const ttl = ttlSecondsOverride ?? keyTtlSeconds;
-    const expiresAt = ttl === null ? null : new Date(Date.now() + ttl * 1000).toISOString();
+    const expiresAt = 'expiresAt' in fixed
+      ? fixed.expiresAt
+      : (ttl === null ? null : new Date(Date.now() + ttl * 1000).toISOString());
     const record = { keyId, userId, digest, status: 'unused', claimedAt: null, expiresAt };
     tables.keys[keyId] = record;
     return { rawKey, keyRecord: { ...record } };
@@ -282,15 +284,29 @@ export function createDomainStore(backend, options = {}) {
       });
     },
 
+    // P2.4-C M-06, same policy as the AccessUser Durable Object: the newest
+    // key's absolute deadline is inherited exactly (unlimited stays unlimited,
+    // and the store's default TTL is not re-applied as a fresh window); a past
+    // deadline refuses the replacement; an explicit ttlSeconds can only
+    // shorten it. Decided under the same Mutex as the write.
     async replaceKey(userId, { ttlSeconds } = {}) {
       return mutate(async (t) => {
         const user = t.users[userId];
         if (!user) return { ok: false };
-        for (const key of Object.values(t.keys)) {
-          if (key.userId === userId && key.status !== 'revoked') key.status = 'revoked';
+        const userKeys = Object.values(t.keys).filter(k => k.userId === userId);
+        const previous = userKeys[userKeys.length - 1];
+        const inherited = previous?.expiresAt ?? null;
+        const now = Date.now();
+        if (inherited !== null && now >= new Date(inherited).getTime()) return { ok: false, reason: 'key_expired' };
+        const requested = ttlSeconds === undefined || ttlSeconds === null ? null : new Date(now + ttlSeconds * 1000).toISOString();
+        const expiresAt = inherited === null
+          ? requested
+          : (requested === null || new Date(inherited).getTime() <= new Date(requested).getTime() ? inherited : requested);
+        for (const key of userKeys) {
+          if (key.status !== 'revoked') key.status = 'revoked';
         }
         revokeUserActiveSession(t, user);
-        const { rawKey, keyRecord } = await mintKey(t, userId, ttlSeconds);
+        const { rawKey, keyRecord } = await mintKey(t, userId, null, { expiresAt });
         return { ok: true, rawKey, key: keyRecord };
       });
     },

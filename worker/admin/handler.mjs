@@ -188,7 +188,12 @@ async function runAction(action, user, body) {
     return result.ok ? json({ ok: true }) : json({ error: 'not_found' }, 404);
   }
   if (action === 'replace-key') {
+    // Expiry is preserved inside AccessUser (M-06); no TTL is passed from here,
+    // so the Admin API cannot extend a key's lifetime.
     const result = await user.replaceKey({ expectedKeyVersion: body.expectedKeyVersion });
+    if (result.reason === 'key_expired') {
+      return json({ error: 'key_expired', recovery: 'extension_requires_explicit_owner_action' }, 409);
+    }
     if (!result.ok) return json({ error: result.reason }, result.reason === 'version_conflict' ? 409 : 400);
     return json({ ok: true, rawKey: result.rawKey, key: projectKey(result.key) });
   }
@@ -229,17 +234,18 @@ async function createUser(request, env, registry) {
 
 const isPositiveInteger = (value) => Number.isInteger(value) && value > 0;
 
-// The recorded policy → AccessUser.init options. A 'ttl' policy yields only
-// the time LEFT until the deadline fixed at request time (rounded down), so a
-// late retry or recovery can never outlive the original request; once the
-// deadline has passed no key is minted at all. 'unknown' (pre-v2 rows) is
-// never guessed.
+// The recorded policy → AccessUser.init options. A 'ttl' policy passes the
+// exact absolute deadline fixed at request time (P2.4-C: previously a
+// rounded-down "seconds left", which shortened every key by up to a second
+// and made a 1-second TTL fail outright), so a late retry or recovery can
+// never outlive the original request; AccessUser re-checks the deadline in
+// its own transaction and mints nothing once it has passed. 'unknown'
+// (pre-v2 rows) is never guessed.
 function keyOptionsFor(keyPolicy) {
   if (keyPolicy?.mode === 'none') return { ok: true, options: null };
   if (keyPolicy?.mode === 'ttl') {
-    const remainingSeconds = Math.floor((keyPolicy.expiresAtMs - Date.now()) / 1000);
-    if (remainingSeconds < 1) return { ok: false, error: 'key_ttl_elapsed', recovery: 'create_a_new_user' };
-    return { ok: true, options: { keyTtlSeconds: remainingSeconds } };
+    if (keyPolicy.expiresAtMs <= Date.now()) return { ok: false, error: 'key_ttl_elapsed', recovery: 'create_a_new_user' };
+    return { ok: true, options: { keyExpiresAt: keyPolicy.expiresAtMs } };
   }
   return { ok: false, error: 'key_policy_unknown', recovery: 'complete_with_explicit_key_policy' };
 }
@@ -275,6 +281,7 @@ async function initialiseAndConfirm(env, registry, { userId, label, auditId, key
       return alreadyCreated(userId);
     }
     await finishAuditQuietly(registry, auditId, init.reason);
+    if (init.reason === 'key_ttl_elapsed') return json({ error: 'key_ttl_elapsed', userId, recovery: 'create_a_new_user' }, 409);
     return json({ error: init.reason }, 400);
   }
   // From here the only copy of the raw key is in this response: deliver it

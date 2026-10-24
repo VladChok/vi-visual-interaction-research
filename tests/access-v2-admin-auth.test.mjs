@@ -12,7 +12,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as jose from 'jose';
-import { createAdminAuthenticator } from '../worker/admin/auth.mjs';
+import { createAdminAuthenticator, getJwksResolver } from '../worker/admin/auth.mjs';
 import { handleAdminRequest } from '../worker/admin/handler.mjs';
 
 const TEAM_DOMAIN = 'test-team.cloudflareaccess.com';
@@ -67,14 +67,17 @@ async function signJwt({
   let jwt = new jose.SignJWT(claims).setProtectedHeader({ alg, kid });
   if (issuer !== null) jwt = jwt.setIssuer(issuer);
   if (audience !== null) jwt = jwt.setAudience(audience);
-  jwt = jwt.setIssuedAt(iat ?? now);
-  jwt = jwt.setExpirationTime(exp ?? now + 300);
+  if (iat !== null) jwt = jwt.setIssuedAt(iat ?? now); // null = omit the claim
+  if (exp !== null) jwt = jwt.setExpirationTime(exp ?? now + 300);
   if (nbf !== undefined) jwt = jwt.setNotBefore(nbf);
   return jwt.sign(privateKey);
 }
 
+// Cloudflare's documented Service Auth JWT (P2.4-C H-02): type "app",
+// common_name = the service token's Client ID, sub = "" (empty for a service
+// token). iss/aud/iat/exp are set by signJwt below.
 function serviceClaims(clientId = SERVICE_CLIENT_ID) {
-  return { common_name: clientId, sub: clientId };
+  return { type: 'app', common_name: clientId, sub: '' };
 }
 
 function reqWithJwt(jwt, { url = 'https://admin.example/admin/users', extraHeaders = {} } = {}) {
@@ -210,7 +213,7 @@ test('P2.4-B2 13. an ordinary Cloudflare Access user JWT (no common_name, correc
   assert.equal(await auth.authenticate(reqWithJwt(jwt)), false);
 });
 
-test('P2.4-B2 14. a forged common_name without a matching sub is rejected — neither field is trusted alone', async () => {
+test('P2.4-B2 14. the right common_name with a non-empty (user) sub is rejected, and so is the reverse — neither field is trusted alone', async () => {
   const key = await makeKey();
   const auth = createAdminAuthenticator(accessEnv(), fastOverrides(jwksFetch({ current: [key.jwk] })));
   const jwt = await signJwt({
@@ -290,4 +293,121 @@ test('P2.4-B2 20. an unauthorized cloudflare-access request never reaches route(
   assert.equal(text, JSON.stringify({ error: 'unauthorized' }));
   assert.ok(!text.includes('should-never-be-created'));
   assert.equal(doTouched, false, 'route() must never run, so no Durable Object namespace method may be called');
+});
+
+// ---- P2.4-C: H-02 official Service Auth profile, L-05 required claims, M-05 JWKS reuse
+
+// Claim sets mirroring Cloudflare's documented examples (values synthetic).
+function officialServicePayload() {
+  return { type: 'app', common_name: SERVICE_CLIENT_ID, sub: '' };
+}
+function officialUserPayload() {
+  return {
+    email: 'user@example.com', type: 'app', identity_nonce: '6ei69kawdKzMIAPF',
+    sub: '7335d417-61da-459d-899c-0a01c76a2f94', country: 'US',
+  };
+}
+
+test('P2.4-C H-02. a JWT shaped exactly like the Cloudflare service-token example (sub "", common_name = Client ID, aud as an array) is accepted', async () => {
+  const key = await makeKey();
+  const auth = createAdminAuthenticator(accessEnv(), fastOverrides(jwksFetch({ current: [key.jwk] })));
+  const jwt = await signJwt({ privateKey: key.privateKey, kid: key.kid, claims: officialServicePayload(), audience: [AUD] });
+  assert.equal(await auth.authenticate(reqWithJwt(jwt)), true);
+  assert.deepEqual(Object.keys(jose.decodeJwt(jwt)).sort(), ['aud', 'common_name', 'exp', 'iat', 'iss', 'sub', 'type']);
+});
+
+test('P2.4-C H-02. user JWTs and near-misses are rejected: the Cloudflare user example, a user JWT with a forged common_name, sub = Client ID (the old wrong shape), wrong/missing type, an email claim', async () => {
+  const key = await makeKey();
+  const auth = createAdminAuthenticator(accessEnv(), fastOverrides(jwksFetch({ current: [key.jwk] })));
+  const sign = (claims) => signJwt({ privateKey: key.privateKey, kid: key.kid, claims, audience: [AUD], nbf: Math.floor(Date.now() / 1000) - 5 });
+  const rejected = {
+    'official user example': officialUserPayload(),
+    'user JWT + forged common_name': { ...officialUserPayload(), common_name: SERVICE_CLIENT_ID },
+    'sub = Client ID': { ...officialServicePayload(), sub: SERVICE_CLIENT_ID },
+    'sub = user id': { ...officialServicePayload(), sub: '7335d417-61da-459d-899c-0a01c76a2f94' },
+    'sub = one space': { ...officialServicePayload(), sub: ' ' },
+    'sub = null': { ...officialServicePayload(), sub: null },
+    'type missing': { common_name: SERVICE_CLIENT_ID, sub: '' },
+    'type = org': { ...officialServicePayload(), type: 'org' },
+    'email present': { ...officialServicePayload(), email: 'user@example.com' },
+    'email empty': { ...officialServicePayload(), email: '' },
+  };
+  for (const [name, claims] of Object.entries(rejected)) {
+    assert.equal(await auth.authenticate(reqWithJwt(await sign(claims))), false, name);
+  }
+});
+
+test('P2.4-C L-05. a JWT missing any required claim (exp, iat, sub, common_name, aud, iss) or with a non-numeric exp is rejected', async () => {
+  const key = await makeKey();
+  const auth = createAdminAuthenticator(accessEnv(), fastOverrides(jwksFetch({ current: [key.jwk] })));
+  const base = { privateKey: key.privateKey, kid: key.kid };
+  const noSub = officialServicePayload(); delete noSub.sub;
+  const noCommonName = officialServicePayload(); delete noCommonName.common_name;
+  const cases = {
+    'no exp': await signJwt({ ...base, claims: officialServicePayload(), exp: null }),
+    'no iat': await signJwt({ ...base, claims: officialServicePayload(), iat: null }),
+    'no sub': await signJwt({ ...base, claims: noSub }),
+    'no common_name': await signJwt({ ...base, claims: noCommonName }),
+    'no aud': await signJwt({ ...base, claims: officialServicePayload(), audience: null }),
+    'no iss': await signJwt({ ...base, claims: officialServicePayload(), issuer: null }),
+    'exp as a string': await new jose.SignJWT({ ...officialServicePayload(), exp: String(Math.floor(Date.now() / 1000) + 300) })
+      .setProtectedHeader({ alg: 'RS256', kid: key.kid }).setIssuer(ISSUER).setAudience(AUD).setIssuedAt().sign(key.privateKey),
+  };
+  for (const [name, jwt] of Object.entries(cases)) {
+    assert.equal(await auth.authenticate(reqWithJwt(jwt)), false, name);
+  }
+  // Control: the same key and claims with everything present still pass.
+  assert.equal(await auth.authenticate(reqWithJwt(await signJwt({ ...base, claims: officialServicePayload() }))), true);
+});
+
+test('P2.4-C M-05. the JWKS is fetched once and reused across requests and authenticator instances (no cold verifier per request); rotation still works', async () => {
+  const keyA = await makeKey();
+  const keyB = await makeKey();
+  const keysRef = { current: [keyA.jwk] };
+  const calledUrls = [];
+  // One overrides object = one isolate's worth of shared state, as in production.
+  const overrides = { fetchImpl: jwksFetch(keysRef, calledUrls), cooldownDuration: 0, cacheMaxAge: Infinity };
+  const jwtA = await signJwt({ privateKey: keyA.privateKey, kid: keyA.kid, claims: officialServicePayload() });
+
+  for (let i = 0; i < 3; i++) {
+    const auth = createAdminAuthenticator(accessEnv(), overrides); // a new authenticator per request, like the handler
+    assert.equal(await auth.authenticate(reqWithJwt(jwtA)), true);
+  }
+  // Through the real handler path too.
+  const fakeNs = { idFromName: () => 'registry', get: () => ({ list: async () => [] }) };
+  const env = { ...accessEnv(), ACCESS_REGISTRY: fakeNs, ACCESS_USER: fakeNs };
+  for (let i = 0; i < 2; i++) {
+    const res = await handleAdminRequest(reqWithJwt(jwtA), env, overrides);
+    assert.equal(res.status, 200);
+  }
+  assert.equal(calledUrls.length, 1, 'five requests, one JWKS fetch');
+
+  // Rotation across the shared resolver: an unknown kid refetches once.
+  keysRef.current = [keyB.jwk];
+  const jwtB = await signJwt({ privateKey: keyB.privateKey, kid: keyB.kid, claims: officialServicePayload() });
+  assert.equal(await createAdminAuthenticator(accessEnv(), overrides).authenticate(reqWithJwt(jwtB)), true);
+  assert.equal(calledUrls.length, 2);
+  for (const url of calledUrls) assert.equal(url, JWKS_URL, 'only the trusted, config-derived JWKS URL');
+
+  // Isolation: separate overrides never share a cache with each other or with production.
+  const otherCalls = [];
+  const other = createAdminAuthenticator(accessEnv(), { fetchImpl: jwksFetch({ current: [keyA.jwk] }, otherCalls), cooldownDuration: 0, cacheMaxAge: Infinity });
+  assert.equal(await other.authenticate(reqWithJwt(jwtA)), true);
+  assert.equal(otherCalls.length, 1);
+  const url = new URL(JWKS_URL);
+  assert.equal(getJwksResolver(url), getJwksResolver(url), 'production reuses one resolver per trusted URL');
+  assert.notEqual(getJwksResolver(url), getJwksResolver(url, overrides), 'a test resolver is never the production one');
+  assert.notEqual(getJwksResolver(url), getJwksResolver(new URL('https://other-team.cloudflareaccess.com/cdn-cgi/access/certs')));
+});
+
+test('P2.4-C M-05. the JWKS request stays time-bounded and fails closed', async () => {
+  const key = await makeKey();
+  const hanging = (url, { signal } = {}) => new Promise((_, reject) => {
+    signal?.addEventListener('abort', () => reject(new Error('aborted')));
+  });
+  const auth = createAdminAuthenticator(accessEnv(), { fetchImpl: hanging, timeoutDuration: 150, cooldownDuration: 0 });
+  const jwt = await signJwt({ privateKey: key.privateKey, kid: key.kid, claims: officialServicePayload() });
+  const started = Date.now();
+  assert.equal(await auth.authenticate(reqWithJwt(jwt)), false);
+  assert.ok(Date.now() - started < 3000, 'a hanging JWKS endpoint must not hang authentication');
 });

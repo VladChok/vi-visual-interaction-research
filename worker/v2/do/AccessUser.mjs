@@ -95,9 +95,16 @@ export class AccessUser extends DurableObject {
 
   // ---- RPC surface -------------------------------------------------------
 
+  // options: { keyTtlSeconds } (relative to now) or { keyExpiresAt } — an exact
+  // absolute deadline in ms, used by the Admin Worker so a key created on a
+  // retry or recovery ends exactly when the original request said (M-06 /
+  // B4-F01). A deadline that has already passed mints nothing.
   async init(userId, label, options) {
-    const { keyTtlSeconds = null } = options ?? {};
+    const { keyTtlSeconds = null, keyExpiresAt = null } = options ?? {};
     return this.#guarded(async () => {
+      if (keyExpiresAt !== null && (keyTtlSeconds !== null || !Number.isInteger(keyExpiresAt) || keyExpiresAt <= 0)) {
+        return { ok: false, reason: 'invalid_ttl' };
+      }
       if (!isUserId(userId)) return { ok: false, reason: 'invalid_user_id' };
       if (typeof label !== 'string' || !label.trim() || label.length > MAX_LABEL_LENGTH) {
         return { ok: false, reason: 'invalid_label' };
@@ -115,12 +122,14 @@ export class AccessUser extends DurableObject {
 
       return this.#tx(() => {
         if (this.#userRow()) return { ok: false, reason: 'already_initialized' };
+        if (keyExpiresAt !== null && keyExpiresAt <= now) return { ok: false, reason: 'key_ttl_elapsed' };
         this.sql.exec(
           `INSERT INTO user (user_id, label, status, active_session_id, key_version, created_at, updated_at)
            VALUES (?, ?, 'active', NULL, 1, ?, ?)`,
           userId, label.trim(), now, now,
         );
-        this.#insertKey(keyId, 1, digest, keyTtlMs === null ? null : now + keyTtlMs, now);
+        const expiresAt = keyExpiresAt ?? (keyTtlMs === null ? null : now + keyTtlMs);
+        this.#insertKey(keyId, 1, digest, expiresAt, now);
         return {
           ok: true,
           rawKey, // shown once to the OWNER; never stored
@@ -289,10 +298,20 @@ export class AccessUser extends DurableObject {
       return this.#tx(() => {
         const user = this.#userRow();
         if (user.key_version !== expectedKeyVersion) return { ok: false, reason: 'version_conflict' };
+        // P2.4-C M-06: a replacement never outlives the key it replaces. The
+        // newest key's absolute deadline is inherited exactly (unlimited stays
+        // unlimited); a past deadline refuses the replacement outright; an
+        // explicit ttlSeconds can only shorten it. Decided here, in the same
+        // transaction as the version check and the write.
+        const previous = this.sql.exec('SELECT expires_at FROM key ORDER BY version DESC LIMIT 1').toArray()[0];
+        const inherited = previous?.expires_at ?? null;
+        if (inherited !== null && now >= inherited) return { ok: false, reason: 'key_expired' };
+        const requested = keyTtlMs === null ? null : now + keyTtlMs;
+        const expiresAt = inherited === null ? requested : (requested === null ? inherited : Math.min(inherited, requested));
         const version = user.key_version + 1;
         this.sql.exec("UPDATE key SET status = 'revoked' WHERE status != 'revoked'");
         this.#revokeActiveSession(now);
-        this.#insertKey(keyId, version, digest, keyTtlMs === null ? null : now + keyTtlMs, now);
+        this.#insertKey(keyId, version, digest, expiresAt, now);
         this.sql.exec('UPDATE user SET key_version = ?, updated_at = ? WHERE user_id = ?', version, now, user.user_id);
         return { ok: true, rawKey, key: publicKey(this.#keyRow(keyId)) };
       });

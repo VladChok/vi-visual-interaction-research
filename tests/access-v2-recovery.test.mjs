@@ -399,7 +399,7 @@ test('F01-1, F01-6. a TTL-limited create that fails keeps its TTL through recove
   const expiry = await keyExpiry(pending.userId);
   assert.ok(expiry !== null, 'a limited key must not come back unlimited');
   assert.ok(expiry <= deadline, 'recovery must not extend the original deadline');
-  assert.ok(expiry >= deadline - 5000);
+  assert.equal(expiry, deadline, 'recovery uses the exact original deadline');
 
   const session = await login(completed.body.rawKey);
   assert.equal(session.status, 302);

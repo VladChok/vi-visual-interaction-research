@@ -30,7 +30,11 @@ import { createRemoteAdminStore } from './remoteStore.mjs';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const TOKEN_RE = /^[A-Za-z0-9_-]{32,256}$/;
 const CLIENT_ID_RE = /^[A-Za-z0-9-]{8,100}\.access$/;
-const CLIENT_SECRET_RE = /^[A-Za-z0-9]{32,256}$/;
+// Cloudflare Access service-token Client Secret, the two documented formats
+// (P2.4-C H-03): current "cfast_" + 40 alphanumeric characters + an
+// 8-character checksum (secrets created from 2026-08-26), or the legacy
+// 64-character hexadecimal secret, which keeps working without rotation.
+const CLIENT_SECRET_RE = /^(?:cfast_[A-Za-z0-9]{48}|[0-9a-fA-F]{64})$/;
 
 export function resolveManagerBackend(env, { localStoreFile, readFile = (p) => fs.readFileSync(p, 'utf8'), fetchImpl } = {}) {
   const mode = env.MANAGER_BACKEND || 'local';

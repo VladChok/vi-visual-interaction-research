@@ -222,7 +222,13 @@ async function routeApi(url, request, store) {
 
     if (action === 'replace-key') {
       const result = await store.replaceKey(userId);
-      if (!result.ok) return json({ error: 'user_not_found' }, 404);
+      if (!result.ok) {
+        // Local store reports `reason`, the DO adapter `error` (M-06: an
+        // expired key is never silently re-issued).
+        const error = result.reason ?? result.error ?? 'user_not_found';
+        if (error === 'key_expired' || error === 'version_conflict') return json({ error }, 409);
+        return json({ error: 'user_not_found' }, 404);
+      }
       return json({ ok: true, rawKey: result.rawKey, key: { keyId: result.key.keyId, status: result.key.status, expiresAt: result.key.expiresAt } });
     }
 

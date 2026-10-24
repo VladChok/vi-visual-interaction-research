@@ -127,14 +127,14 @@ The Manager (`manager/remoteStore.mjs`) authenticates to **Cloudflare's edge**, 
 Uses [`jose`](https://github.com/panva/jose) (see **Dependency** below) rather than hand-rolled JWT crypto. For every request:
 
 1. Only the `Cf-Access-Jwt-Assertion` **header** is read — never a query string, never a cookie. Its mere presence proves nothing by itself.
-2. `jose.jwtVerify()` checks, in one call: the RSA signature against the matching JWKS key, `algorithms: ['RS256']` (nothing else is ever accepted — no `none`, no `HS256` confusion), `issuer` (exact match against the configured team domain), `audience` (exact match against the configured AUD tag), `exp`, `nbf` (if present) and a 60-second `clockTolerance`.
-3. Extra, explicit checks beyond what `jwtVerify` does on its own: `protectedHeader.alg === 'RS256'` (belt-and-suspenders), `iat` is a finite number and not in the future beyond the same tolerance.
-4. **Service identity**: this Worker exists only for the Manager's service token, never for an interactively-authenticated human. Cloudflare's documented field for a service token's identity is `common_name` (equal to the token's Client ID); `sub` is checked too (service-token JWTs carry the same Client ID there) — neither is trusted alone, both must equal the configured `ADMIN_ACCESS_SERVICE_CLIENT_ID`. An ordinary user JWT, even with the exact right audience, has no matching `common_name` and is rejected.
+2. `jose.jwtVerify()` checks, in one call: the RSA signature against the matching JWKS key, `algorithms: ['RS256']` (nothing else is ever accepted — no `none`, no `HS256` confusion), `issuer` (exact match against the configured team domain), `audience` (exact match against the configured AUD tag), `exp`, `nbf` (if present) and a 60-second `clockTolerance`, plus `requiredClaims: iss, aud, exp, iat, sub, common_name` — a token missing any of them, `exp` above all, is rejected (P2.4-C L-05).
+3. Extra, explicit checks beyond what `jwtVerify` does on its own: `protectedHeader.alg === 'RS256'` (belt-and-suspenders), `exp` and `iat` are finite numbers, and `iat` is not in the future beyond the same tolerance.
+4. **Service identity** (corrected in P2.4-C H-02 against [Cloudflare's application-token reference](https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/application-token/)): this Worker exists only for the Manager's service token, never for an interactively-authenticated human. Cloudflare's service-token example carries `"type": "app"`, `"common_name": "<Client ID>"` and `"sub": ""` — `sub` "contains an empty string when authentication was through a service token" — while a user JWT carries the user's id in `sub` and an `email`. So all must hold: `type === "app"`, `common_name ===` the configured `ADMIN_ACCESS_SERVICE_CLIENT_ID`, `sub === ""` exactly, and no `email` claim. (Before P2.4-C the check demanded `sub ===` Client ID, which a real service-token JWT never satisfies.)
 5. Any failure — bad signature, wrong `iss`/`aud`, expired, not-yet-valid, unknown `kid`, unreachable JWKS, wrong identity, malformed token — collapses to the same `false` from `authenticate()`. Nothing about which check failed, or the token's own content, is ever surfaced; `handleAdminRequest()` turns it into a generic `401`.
 
 ### JWKS (rotation, caching, SSRF)
 
-The JWKS URL is `https://<ADMIN_ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` — built **only** from the trusted, operator-supplied `ADMIN_ACCESS_TEAM_DOMAIN` config value, never from the JWT's own `iss` or any other request-controlled value, which is what rules out SSRF via a forged issuer. Fetching, caching and rotation are handled by `jose.createRemoteJWKSet()`: an unrecognized `kid` (e.g. after Cloudflare rotates its signing keys) triggers a refetch automatically — bounded by a cooldown (default 30s) so a flood of bad `kid`s cannot turn into a JWKS request flood — and the fetch itself has a timeout (default 5s). A JWKS that cannot be fetched at all makes verification throw, caught and turned into `false` — fail closed, never "treat as valid because we couldn't check."
+The JWKS URL is `https://<ADMIN_ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` — built **only** from the trusted, operator-supplied `ADMIN_ACCESS_TEAM_DOMAIN` config value, never from the JWT's own `iss` or any other request-controlled value, which is what rules out SSRF via a forged issuer. Fetching, caching and rotation are handled by `jose.createRemoteJWKSet()`, and since P2.4-C (M-05) **one resolver per trusted JWKS URL is reused across requests** in an isolate (`getJwksResolver()`, bounded to 8 entries) instead of a cold resolver per request, so the key cache actually serves later requests: an unrecognized `kid` (e.g. after Cloudflare rotates its signing keys) triggers a refetch automatically — bounded by a cooldown (default 30s) so a flood of bad `kid`s cannot turn into a JWKS request flood — and the fetch itself has a timeout (default 5s). A JWKS that cannot be fetched at all makes verification throw, caught and turned into `false` — fail closed, never "treat as valid because we couldn't check."
 
 ### Config (`ADMIN_AUTH_MODE=cloudflare-access`)
 
@@ -142,7 +142,7 @@ The JWKS URL is `https://<ADMIN_ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` — bu
 |---|---|
 | `ADMIN_ACCESS_TEAM_DOMAIN` | e.g. `<team>.cloudflareaccess.com` — trusted, operator-supplied; both the JWT `iss` and the JWKS URL derive from it |
 | `ADMIN_ACCESS_AUD` | the Access application's AUD tag (64 lowercase hex chars) |
-| `ADMIN_ACCESS_SERVICE_CLIENT_ID` | the Manager's service token Client ID (`<id>.access`), checked against `common_name`/`sub` |
+| `ADMIN_ACCESS_SERVICE_CLIENT_ID` | the Manager's service token Client ID (`<id>.access`), checked against `common_name` (with `sub` required to be `""`) |
 
 Missing or malformed values for any of the three fail closed at authenticator construction (`admin_auth_unconfigured` → `503`), the same as an unset or unknown `ADMIN_AUTH_MODE` — a half-configured production mode never silently falls back to a bare `401` that would suggest the mode itself is working.
 
@@ -158,7 +158,7 @@ New explicit `MANAGER_BACKEND=access` mode, alongside the unchanged `local` (def
 |---|---|
 | `MANAGER_ADMIN_URL` | must be `https://` — **no loopback exception** in this mode, unlike `do` |
 | `MANAGER_ADMIN_CLIENT_ID_FILE` | file outside the repo holding the service token Client ID |
-| `MANAGER_ADMIN_CLIENT_SECRET_FILE` | file outside the repo holding the service token Client Secret |
+| `MANAGER_ADMIN_CLIENT_SECRET_FILE` | file outside the repo holding the service token Client Secret — either documented format: current `cfast_` + 40 alphanumeric + 8-character checksum, or legacy 64-character hex ([service tokens](https://developers.cloudflare.com/cloudflare-one/identity/service-tokens/); P2.4-C H-03) |
 
 Both credential files follow the same rule as the existing `MANAGER_ADMIN_TOKEN_FILE`: never a CLI argument, never embedded in the page, never logged, read once at startup. `createRemoteAdminStore()` now accepts either `token` (dev-token Bearer header) or `serviceCredentials: { clientId, clientSecret }` (the two `CF-Access-*` headers) — exactly one per instance, picked by `resolveManagerBackend()` — so the dev-token Bearer header and the Access service-token headers are mutually exclusive on the wire, and the browser-facing Manager page and every `/api/*` response are unaffected: the existing owner-token + Host + Origin defense for the *browser → Manager* leg is untouched, and the Cloudflare Access credentials never flow anywhere except the single outbound call to the configured HTTPS Admin endpoint.
 
@@ -275,6 +275,22 @@ The create request's key policy is recorded by its first attempt and governs eve
 
 `npm run test:recovery` (`tests/access-v2-recovery.test.mjs`, in `npm test`): failures injected after reserve, after `init`, before/after `completeReady`, at audit open/close, and after a successful response; plus same/different `requestId`, five concurrent completes, repeated reconcile, explicit replacement, pending visibility, registry-only forgery, login and revoke after recovery, no secrets in registry rows, recovery views or runtime logs; and for B4-F01: TTL kept (never extended) through complete and retry, elapsed deadline → no key, explicit no-expiry kept, malformed TTL rejected, and a real v1 → v2 registry migration with legacy rows that need an explicit OWNER decision.
 
+## P2.4-C M-06 — Replace key never extends access
+
+Policy (adopted for P2.4-C): **a replacement never outlives the key it replaces.**
+
+1. Previous key unlimited → the new key is unlimited.
+2. Previous key with an `expiresAt` → the new key gets the **same absolute deadline** (exact milliseconds), not "the same duration from now".
+3. Deadline already passed → `replace-key` is refused: Admin API `409 {"error":"key_expired","recovery":"extension_requires_explicit_owner_action"}`, Manager `409 {"error":"key_expired"}`. Nothing is minted or revoked and `keyVersion` is unchanged.
+4. Extending a lifetime would need a separate explicit OWNER action, which does not exist yet; the Admin API accepts no TTL on replace.
+5. A time-limited key is never turned into an unlimited one. (The DO-level `ttlSeconds` option, not exposed by the Admin API, can only shorten.)
+
+Where it is enforced: inside `AccessUser.replaceKey()`'s single `transactionSync()` — the `expectedKeyVersion` compare-and-swap, the read of the newest key's `expires_at`, the deadline check and the insert happen together, so of concurrent replacements exactly one wins (others `version_conflict`) and no second live key appears. The local JSON store (`worker/v2/store.mjs`) applies the same rules under its Mutex; before this fix it re-applied the store's default TTL as a fresh window from the moment of replacement.
+
+Related fix: `AccessUser.init()` now also takes an exact `keyExpiresAt` (absolute ms). The Admin Worker passes the registry's recorded deadline that way on create, same-`requestId` retry and recovery-complete, instead of a rounded-down "seconds left" (B4-F01), which had shortened every limited key by up to a second and made a 1-second TTL fail at creation. The deadline is re-checked inside the init transaction.
+
+Tests: `tests/access-v2-do.test.mjs` (exact deadline in SQLite across repeated replacements, unlimited stays unlimited, expired refused without side effects, concurrency, explicit TTL only shortens), `tests/access-v2-admin.test.mjs` (Admin API end to end incl. old key/session invalid and no secrets; local-mode Manager `409`), `tests/access-v2.test.mjs` (local store).
+
 ## QA status (Access Manager UI)
 
 Below 760px the user table switches to one card per user (column name shown per field, statuses as color + text, actions stacked full-width); the desktop table is unchanged.
@@ -293,6 +309,7 @@ Below 760px the user table switches to one card per user (column name shown per 
 - Rate limiting (gateway login, Admin Worker auth attempts, Admin Worker mutations) is implemented as of P2.4-B3 but is a no-op unless each Worker's `*_RATE_LIMIT_MODE` is explicitly `enforced` — see "P2.4-B3" below. No real Cloudflare Rate Limiting resource was created; `namespace_id` in both wrangler configs is a local placeholder label.
 - Independent mobile QA of the Access Manager (BROWSER / OBSERVER) is still pending — see the QA status table.
 - Creation recovery (P2.4-B4) has no Manager UI controls yet: the page was out of scope, so pending users appear in the table with the non-active (red) user badge rather than a "pending" label, and reconcile / complete are Manager API calls (`/api/recovery*`, owner-token + Origin), not buttons. Replace key is the existing button.
+- Extending a key's lifetime has no OWNER action yet: `replace-key` never extends (P2.4-C M-06), so an expired time-limited key can only be followed by a new user.
 - A legacy (pre-registry-v2) pending user whose create was interrupted needs an explicit key-policy decision from the OWNER before it can be completed. A different `requestId` always creates a separate user — a client that retries with a fresh one (instead of the same one, as the Manager does) duplicates the user, not the key.
 - Shared local state needs the single-runtime launcher (`npm run dev:access-cf`); two separate `wrangler dev` sessions do not share the Durable Objects. The launcher's state and secrets are temporary: users created there disappear when it stops. If it is killed instead of stopped with Ctrl+C, delete the admin token file by hand.
 - The standalone `npm run dev:worker-cf` (gateway only) still cannot create users; end-to-end login is covered by the tests and by the launcher run.

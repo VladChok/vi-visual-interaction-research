@@ -336,7 +336,7 @@ test('P2.4-B2 17. in access mode, the Manager sends CF-Access-Client-Id/-Secret 
     calls.push({ url: String(url), headers: { ...init.headers } });
     return new Response(JSON.stringify({ users: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
   };
-  const readFile = (p) => ({ 'id.txt': '0123456789abcdef0123456789abcdef.access', 'secret.txt': 'S'.repeat(64) })[p];
+  const readFile = (p) => ({ 'id.txt': '0123456789abcdef0123456789abcdef.access', 'secret.txt': '0123456789abcdef'.repeat(4) })[p];
   const backend = resolveManagerBackend(
     { MANAGER_BACKEND: 'access', MANAGER_ADMIN_URL: 'https://admin.example', MANAGER_ADMIN_CLIENT_ID_FILE: 'id.txt', MANAGER_ADMIN_CLIENT_SECRET_FILE: 'secret.txt' },
     { readFile, fetchImpl },
@@ -346,7 +346,7 @@ test('P2.4-B2 17. in access mode, the Manager sends CF-Access-Client-Id/-Secret 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://admin.example/admin/users');
   assert.equal(calls[0].headers['cf-access-client-id'], '0123456789abcdef0123456789abcdef.access');
-  assert.equal(calls[0].headers['cf-access-client-secret'], 'S'.repeat(64));
+  assert.equal(calls[0].headers['cf-access-client-secret'], '0123456789abcdef'.repeat(4));
   assert.ok(!('authorization' in calls[0].headers), 'access mode must never send the dev-token Bearer header');
 
   // The endpoint itself must be https — no loopback exception in this mode.
@@ -366,13 +366,13 @@ test('P2.4-B2 17. in access mode, the Manager sends CF-Access-Client-Id/-Secret 
     { MANAGER_BACKEND: 'access', MANAGER_ADMIN_URL: 'https://admin.example', MANAGER_ADMIN_CLIENT_ID_FILE: 'id.txt', MANAGER_ADMIN_CLIENT_SECRET_FILE: 'secret.txt' },
     { readFile: (p) => ({ 'id.txt': id, 'secret.txt': secret })[p], fetchImpl },
   );
-  assert.throws(badCreds('not-a-client-id', 'S'.repeat(64)), 'a malformed Client ID must be rejected');
+  assert.throws(badCreds('not-a-client-id', '0123456789abcdef'.repeat(4)), 'a malformed Client ID must be rejected');
   assert.throws(badCreds('0123456789abcdef0123456789abcdef.access', 'short'), 'a too-short Client Secret must be rejected');
 });
 
 test('P2.4-B2 18. Cloudflare Access service credentials never reach the Manager frontend: not in the page, not in any /api/* response, not in the backend label', async () => {
   const CLIENT_ID = '0123456789abcdef0123456789abcdef.access';
-  const CLIENT_SECRET = 'T'.repeat(64);
+  const CLIENT_SECRET = 'fedcba9876543210'.repeat(4);
   const fetchImpl = async () => new Response(JSON.stringify({ users: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
   const readFile = (p) => ({ 'id.txt': CLIENT_ID, 'secret.txt': CLIENT_SECRET })[p];
   const backend = resolveManagerBackend(
@@ -402,4 +402,33 @@ test('P2.4-B2 createRemoteAdminStore: serviceCredentials headers vs. the dev-tok
   assert.equal(seen[1]['cf-access-client-id'], 'cid.access');
   assert.equal(seen[1]['cf-access-client-secret'], 'csecret');
   assert.ok(!('authorization' in seen[1]));
+});
+
+// ---- P2.4-C H-03: Cloudflare Access Client Secret formats -------------------
+
+test('P2.4-C H-03. access mode accepts both documented Client Secret formats (cfast_ and legacy 64-hex) and nothing else', () => {
+  const env = { MANAGER_BACKEND: 'access', MANAGER_ADMIN_URL: 'https://admin.example', MANAGER_ADMIN_CLIENT_ID_FILE: 'id.txt', MANAGER_ADMIN_CLIENT_SECRET_FILE: 'secret.txt' };
+  const withSecret = (secret) => resolveManagerBackend(env, {
+    readFile: (p) => ({ 'id.txt': '0123456789abcdef0123456789abcdef.access', 'secret.txt': secret })[p],
+    fetchImpl: async () => new Response('{}'),
+  });
+  // Synthetic values in the documented shapes — not real credentials.
+  const current = 'cfast_' + 'Ab3'.repeat(13) + 'x' + 'Zz9Yy8Xx'; // 40 + 8 alphanumeric
+  const legacy = 'a1b2c3d4e5f60718'.repeat(4);
+  for (const ok of [current, legacy, legacy.toUpperCase(), current + '\n']) {
+    assert.equal(withSecret(ok).mode, 'access', `should accept ${ok.slice(0, 10)}…`);
+  }
+  const bad = [
+    'cfast_' + 'A'.repeat(47), // one short
+    'cfast_' + 'A'.repeat(49), // one long
+    'cfast_' + 'A'.repeat(20) + '_' + 'A'.repeat(27), // non-alphanumeric inside
+    'CFAST_' + 'A'.repeat(48), // wrong prefix case
+    'cfast' + 'A'.repeat(49), // missing underscore
+    'a'.repeat(63), // legacy, one short
+    'a'.repeat(65), // legacy, one long
+    'g'.repeat(64), // 64 but not hex
+    'T'.repeat(64), // the old over-broad rule's kind of value
+    '',
+  ];
+  for (const secret of bad) assert.throws(() => withSecret(secret), /Client Secret/, `should reject ${JSON.stringify(secret.slice(0, 12))}`);
 });

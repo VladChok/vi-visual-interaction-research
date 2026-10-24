@@ -23,11 +23,22 @@
 //                      against the team's published JWKS (rotation-aware,
 //                      cached, never fetched from an unverified location),
 //                      its iss/aud/exp/nbf/iat, restricts the algorithm to
-//                      RS256 only, and finally confirms the token names the
-//                      configured service token specifically (`common_name`,
-//                      corroborated by `sub`) — so a signed-but-ordinary
-//                      Cloudflare Access *user* JWT, even with the right
-//                      audience, is still rejected.
+//                      RS256 only, and finally confirms the token is the
+//                      configured service token specifically — so a
+//                      signed-but-ordinary Cloudflare Access *user* JWT, even
+//                      with the right audience, is still rejected.
+//
+// Service Auth JWT profile (P2.4-C H-02/L-05), per Cloudflare's documented
+// service-token example — "type": "app", "aud", "exp", "iss", "iat",
+// "common_name": "<Client ID>", "sub": "" (an empty string "when
+// authentication was through a service token"). A user JWT instead carries a
+// non-empty `sub` (the user id) and `email`. Accepted only if ALL hold:
+// iss/aud/exp/iat/sub/common_name present; type === "app"; common_name ===
+// the configured Client ID; sub === "" exactly; no `email`.
+//
+// JWKS (P2.4-C M-05): one remote JWKS resolver per trusted JWKS URL, reused
+// across requests in an isolate, so jose's key cache, refetch cooldown and
+// rotation handling actually work instead of starting cold on every request.
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import { sha256Hex } from '../auth.mjs';
 import { constantTimeEqual } from '../v2/do/keyFormat.mjs';
@@ -41,6 +52,40 @@ const AUD_RE = /^[0-9a-f]{64}$/i;
 const CLIENT_ID_RE = /^[A-Za-z0-9-]{8,100}\.access$/;
 const JWT_HEADER = 'cf-access-jwt-assertion';
 const CLOCK_TOLERANCE_SECONDS = 60;
+// Must be present (jose enforces presence; values are checked below).
+const REQUIRED_CLAIMS = ['iss', 'aud', 'exp', 'iat', 'sub', 'common_name'];
+const MAX_CACHED_JWKS = 8;
+
+// Production resolvers, keyed by the trusted JWKS URL and its timing options.
+// Test resolvers (an injected fetch) live apart, per overrides object, so a
+// test stub can never be served to production and tests stay isolated.
+const sharedJwks = new Map();
+const overrideJwks = new WeakMap();
+
+export function getJwksResolver(jwksUrl, overrides = {}) {
+  const options = {
+    cacheMaxAge: overrides.cacheMaxAge ?? 10 * 60 * 1000,
+    cooldownDuration: overrides.cooldownDuration ?? 30 * 1000,
+    timeoutDuration: overrides.timeoutDuration ?? 5000,
+  };
+  const key = `${jwksUrl.href}|${options.cacheMaxAge}|${options.cooldownDuration}|${options.timeoutDuration}`;
+  const hasOverrides = Object.keys(overrides).length > 0;
+  let store = sharedJwks;
+  if (hasOverrides) {
+    store = overrideJwks.get(overrides) ?? new Map();
+    overrideJwks.set(overrides, store);
+  }
+  let resolver = store.get(key);
+  if (!resolver) {
+    if (store.size >= MAX_CACHED_JWKS) store.clear(); // bounded; only trusted config ever lands here
+    resolver = createRemoteJWKSet(jwksUrl, {
+      ...options,
+      ...(overrides.fetchImpl ? { [customFetch]: overrides.fetchImpl } : {}),
+    });
+    store.set(key, resolver);
+  }
+  return resolver;
+}
 
 export function createAdminAuthenticator(env, overrides = {}) {
   const mode = env?.ADMIN_AUTH_MODE;
@@ -74,7 +119,7 @@ function devTokenAuthenticator(env) {
 // overrides lets tests inject a fetch stub and shrink the JWKS refetch
 // cooldown; production callers (createAdminAuthenticator(env) with no second
 // argument) always get the real fetch and the real timing.
-function cloudflareAccessAuthenticator(env, { fetchImpl, cooldownDuration, cacheMaxAge, timeoutDuration } = {}) {
+function cloudflareAccessAuthenticator(env, overrides = {}) {
   const teamDomain = env.ADMIN_ACCESS_TEAM_DOMAIN;
   const aud = env.ADMIN_ACCESS_AUD;
   const serviceClientId = env.ADMIN_ACCESS_SERVICE_CLIENT_ID;
@@ -89,12 +134,7 @@ function cloudflareAccessAuthenticator(env, { fetchImpl, cooldownDuration, cache
   // issuer or URL out of the token being verified.
   const issuer = `https://${teamDomain}`;
   const jwksUrl = new URL('/cdn-cgi/access/certs', issuer);
-  const JWKS = createRemoteJWKSet(jwksUrl, {
-    cacheMaxAge: cacheMaxAge ?? 10 * 60 * 1000,
-    cooldownDuration: cooldownDuration ?? 30 * 1000,
-    timeoutDuration: timeoutDuration ?? 5000,
-    ...(fetchImpl ? { [customFetch]: fetchImpl } : {}),
-  });
+  const JWKS = getJwksResolver(jwksUrl, overrides);
 
   return {
     mode: 'cloudflare-access',
@@ -110,19 +150,21 @@ function cloudflareAccessAuthenticator(env, { fetchImpl, cooldownDuration, cache
           audience: aud,
           algorithms: ['RS256'], // never "none", never HS256 — ruled out before a key is even resolved
           clockTolerance: CLOCK_TOLERANCE_SECONDS,
+          requiredClaims: REQUIRED_CLAIMS, // L-05: no token without exp (or any other profile claim)
         });
         if (protectedHeader.alg !== 'RS256') return false; // belt-and-suspenders alongside the option above
+        if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) return false;
         if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat)) return false;
         if (payload.iat > Date.now() / 1000 + CLOCK_TOLERANCE_SECONDS) return false; // not issued in the future
-        // Service Auth identity: this Worker exists only for the Manager's
-        // service token, never for an interactively-authenticated end user.
-        // `common_name` is Cloudflare's documented field for the service
-        // token's Client ID; `sub` is checked too (service-token JWTs carry
-        // the same Client ID there), but neither is trusted alone — an empty
-        // or missing `sub`/`common_name` simply fails both comparisons below,
-        // it is never treated as a pass.
+        // Service Auth identity (H-02): this Worker exists only for the
+        // Manager's service token, never for an interactively-authenticated
+        // end user. common_name names the service token's Client ID; a
+        // service-token JWT's sub is documented as an empty string, while a
+        // user JWT carries the user's id there and an email.
+        if (payload.type !== 'app') return false;
         if (payload.common_name !== serviceClientId) return false;
-        if (payload.sub !== serviceClientId) return false;
+        if (payload.sub !== '') return false;
+        if ('email' in payload) return false;
         return true;
       } catch {
         // Every failure — bad signature, wrong iss/aud, expired, not-yet-

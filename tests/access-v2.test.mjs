@@ -266,3 +266,35 @@ test('handler: logout invalidates the session cookie', async () => {
   const after = await handleRequest(req('/', { headers: { cookie: sessionCookie, accept: 'text/html' } }), env);
   assert.equal(after.status, 302);
 });
+
+// ---- P2.4-C M-06: the local JSON store applies the same no-extension policy
+
+test('M-06 8. local store: replace keeps the exact deadline, keeps unlimited keys unlimited, refuses an expired key, and only lets an explicit TTL shorten', async () => {
+  const limited = newStore({ keyTtlSeconds: 3600 });
+  const { user, key } = await limited.createUser('local-limited');
+  // First replacement, then log in with it; both keys must carry the original deadline.
+  const first = await limited.replaceKey(user.userId);
+  const login = await limited.authenticate(first.rawKey, {});
+  const keys = await limited.getKeysForUser(user.userId);
+  assert.ok(keys.every(k => k.expiresAt === key.expiresAt), 'identical deadline, never re-applying the store default as a fresh window');
+  assert.equal(login.ok, true);
+
+  // Previous key and session die on the next replacement; the new one keeps the deadline.
+  const before = keys.at(-1);
+  const next = await limited.replaceKey(user.userId);
+  assert.equal(next.key.expiresAt, key.expiresAt);
+  assert.equal((await limited.getKeysForUser(user.userId)).find(k => k.keyId === before.keyId).status, 'revoked');
+  assert.equal(await limited.validateSession(login.sessionId), null);
+  assert.equal((await limited.replaceKey(user.userId, { ttlSeconds: 24 * 3600 })).key.expiresAt, key.expiresAt, 'a longer explicit TTL is capped');
+  assert.ok(new Date((await limited.replaceKey(user.userId, { ttlSeconds: 60 })).key.expiresAt) < new Date(key.expiresAt), 'a shorter one shortens');
+
+  const unlimited = newStore();
+  const u = await unlimited.createUser('local-unlimited');
+  assert.equal((await unlimited.replaceKey(u.user.userId)).key.expiresAt, null);
+
+  const brief = newStore({ keyTtlSeconds: 1 });
+  const b = await brief.createUser('local-expiring');
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  assert.deepEqual(await brief.replaceKey(b.user.userId), { ok: false, reason: 'key_expired' });
+  assert.equal((await brief.getKeysForUser(b.user.userId)).length, 1, 'nothing was minted or revoked');
+});

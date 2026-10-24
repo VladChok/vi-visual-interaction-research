@@ -637,3 +637,88 @@ test('P2.4-B3 1,2,3,7,8,9,10,11. admin rate limiting end to end: separate auth-a
   admin = server.getWorker(ADMIN_WORKER);
   gateway = server.getWorker();
 });
+
+// ---- P2.4-C M-06: replace-key through the Admin API never extends access ----
+
+test('M-06 1, 5, 6, 9. Admin replace-key of a limited key: identical deadline, old key and session dead at once, no secrets in responses', async () => {
+  const res = await adminFetch('/admin/users', { method: 'POST', body: { label: 'm06-limited', keyTtlSeconds: 3600 } });
+  assert.equal(res.status, 201);
+  const created = await res.json();
+  seenSecrets.add(created.rawKey);
+  const userId = created.user.userId;
+  const deadline = created.key.expiresAt;
+  assert.ok(deadline);
+
+  const session = await login(created.rawKey);
+  await assertAtlasOpen(session.cookie);
+  const replaced = await adminFetch(`/admin/users/${userId}/replace-key`, { method: 'POST', body: { expectedKeyVersion: 1 } });
+  assert.equal(replaced.status, 200);
+  const body = await replaced.json();
+  seenSecrets.add(body.rawKey);
+  assert.equal(body.key.expiresAt, deadline, 'the replacement keeps the exact deadline');
+
+  await assertAtlasClosed(session.cookie);
+  assert.equal((await login(created.rawKey, session.device)).status, 401, 'the previous key is invalid');
+  const fresh = await login(body.rawKey, session.device);
+  assert.equal(fresh.status, 302);
+  await assertAtlasOpen(fresh.cookie);
+
+  const state = await adminJson('/admin/users/' + userId); // assertNoSecrets inside
+  assert.ok(state.body.keys.every(k => k.expiresAt === deadline), 'no key ever got a later deadline');
+  const stale = await adminJson(`/admin/users/${userId}/replace-key`, { method: 'POST', body: { expectedKeyVersion: 1 } });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.error, 'version_conflict');
+});
+
+test('M-06 2, 3. Admin replace-key: unlimited stays unlimited; an expired key is refused with an explicit reason and no new key', async () => {
+  const unlimited = await createUser();
+  const replaced = await adminJson(`/admin/users/${unlimited.userId}/replace-key`, { method: 'POST', body: { expectedKeyVersion: 1 } });
+  assert.equal(replaced.status, 200);
+  seenSecrets.add(replaced.body.rawKey);
+  assert.equal(replaced.body.key.expiresAt, null);
+
+  const res = await adminFetch('/admin/users', { method: 'POST', body: { label: 'm06-expiring', keyTtlSeconds: 1 } });
+  const expiring = await res.json();
+  seenSecrets.add(expiring.rawKey);
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  const refused = await adminJson(`/admin/users/${expiring.user.userId}/replace-key`, { method: 'POST', body: { expectedKeyVersion: 1 } });
+  assert.equal(refused.status, 409);
+  assert.deepEqual(refused.body, { error: 'key_expired', recovery: 'extension_requires_explicit_owner_action' });
+  const after = await userState(expiring.user.userId);
+  assert.equal(after.user.keyVersion, 1);
+  assert.equal(after.keys.length, 1, 'no replacement key was minted');
+});
+
+test('M-06 4. concurrent Admin replace-key of a limited key: one success, the rest version_conflict, one live key with the original deadline', async () => {
+  const res = await adminFetch('/admin/users', { method: 'POST', body: { label: 'm06-race', keyTtlSeconds: 3600 } });
+  const created = await res.json();
+  seenSecrets.add(created.rawKey);
+  const results = await Promise.all(Array.from({ length: 5 }, () => adminJson(`/admin/users/${created.user.userId}/replace-key`, { method: 'POST', body: { expectedKeyVersion: 1 } })));
+  const wins = results.filter(r => r.status === 200);
+  assert.equal(wins.length, 1);
+  for (const r of results.filter(r => r.status !== 200)) {
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, 'version_conflict');
+  }
+  seenSecrets.add(wins[0].body.rawKey);
+  const state = await userState(created.user.userId);
+  const live = state.keys.filter(k => k.status === 'unused' || k.status === 'claimed');
+  assert.equal(live.length, 1);
+  assert.equal(live[0].expiresAt, created.key.expiresAt);
+});
+
+test('M-06 8. Manager (local mode) maps an expired key to an explicit 409, not "user not found"', async () => {
+  const { createDomainStore, createMemoryBackend } = await import('../worker/v2/store.mjs');
+  const store = createDomainStore(createMemoryBackend(), { keyTtlSeconds: 1 });
+  const ownerToken = randomBytes(24).toString('base64url');
+  const manager = createManagerHandler({ store, ownerToken, origin: 'http://127.0.0.1:4176', host: '127.0.0.1:4176' });
+  const { user } = await store.createUser('m06-local-manager');
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  const res = await manager(new Request(`http://127.0.0.1:4176/api/users/${user.userId}/replace-key`, {
+    method: 'POST',
+    headers: { host: '127.0.0.1:4176', 'x-owner-token': ownerToken, origin: 'http://127.0.0.1:4176', 'content-type': 'application/json' },
+    body: '{}',
+  }));
+  assert.equal(res.status, 409);
+  assert.deepEqual(await res.json(), { error: 'key_expired' });
+});
