@@ -284,8 +284,73 @@ test('login: identical answers for every bad key, Origin required, key only from
     method: 'POST', redirect: 'manual', headers: { origin: ORIGIN },
   });
   await assertDenied(viaQuery, [401]);
-  await assertDenied((await login(null, { body: 'x'.repeat(5000) })).res, [401]);
+  // 5000 bytes exceeds MAX_LOGIN_BODY_BYTES (4096): rejected as oversized
+  // before it is ever parsed, not folded into the generic invalid-key 401.
+  await assertDenied((await login(null, { body: 'x'.repeat(5000) })).res, [413]);
   assert.equal((await login(real.rawKey)).res.status, 302, 'the untouched key still claims afterwards');
+});
+
+test('P2.4-B1 1&5. a login body over 4096 bytes is rejected with 413 before the key is read; the real key still works afterwards', async () => {
+  const user = await newUser();
+  const res = (await login(user.rawKey + 'x'.repeat(5000))).res;
+  assert.equal(res.status, 413);
+  assert.equal(res.headers.get('cache-control'), 'private, no-store');
+  assert.equal(await res.text(), JSON.stringify({ error: 'payload_too_large' }));
+  assert.equal((await login(user.rawKey)).res.status, 302, 'the real key still claims afterwards');
+});
+
+test('P2.4-B1 2-4. a chunked login body (no Content-Length), or one with a Content-Length that understates the real size, is still bounded — and reading stops once the limit is exceeded', async () => {
+  const { handleGatewayRequest } = await import('../worker/v2/gateway.mjs');
+  let authCalled = false;
+  const testEnv = {
+    ACCESS_USER: {
+      idFromName: () => ({}),
+      get: () => ({ authenticate: async () => { authCalled = true; return { ok: false, reason: 'invalid_key' }; } }),
+    },
+    ROUTING_SECRET: 'r'.repeat(32),
+  };
+
+  function trackedStream(totalBytes, chunkSize = 4096) {
+    const state = { sent: 0, cancelled: false };
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (state.sent >= totalBytes) { controller.close(); return; }
+        const size = Math.min(chunkSize, totalBytes - state.sent);
+        controller.enqueue(new Uint8Array(size).fill(65));
+        state.sent += size;
+      },
+      cancel() { state.cancelled = true; },
+    });
+    return { stream, state };
+  }
+
+  // No Content-Length at all — a streamed/chunked body.
+  const chunked = trackedStream(1_000_000);
+  const chunkedRes = await handleGatewayRequest(new Request(ORIGIN + '/auth/login', {
+    method: 'POST',
+    duplex: 'half',
+    headers: { origin: ORIGIN, 'content-type': 'application/json' },
+    body: chunked.stream,
+  }), testEnv);
+  assert.equal(chunkedRes.status, 413);
+  await chunkedRes.text();
+  assert.ok(chunked.state.sent < 50_000, `chunked body kept being read past the limit (${chunked.state.sent} bytes)`);
+  assert.ok(chunked.state.cancelled, 'the oversized chunked stream was never cancelled');
+
+  // A declared Content-Length well under the limit that lies about the real size.
+  const lying = trackedStream(1_000_000);
+  const lyingRes = await handleGatewayRequest(new Request(ORIGIN + '/auth/login', {
+    method: 'POST',
+    duplex: 'half',
+    headers: { origin: ORIGIN, 'content-type': 'application/json', 'content-length': '10' },
+    body: lying.stream,
+  }), testEnv);
+  assert.equal(lyingRes.status, 413);
+  await lyingRes.text();
+  assert.ok(lying.state.sent < 50_000, `understated-Content-Length body kept being read past the limit (${lying.state.sent} bytes)`);
+  assert.ok(lying.state.cancelled, 'the understated-length stream was never cancelled');
+
+  assert.equal(authCalled, false, 'an oversized body must never reach store.authenticate()');
 });
 
 test('15. tampering with the user identifier in the session cookie gives no access', async () => {

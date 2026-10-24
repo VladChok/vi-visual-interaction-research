@@ -34,9 +34,12 @@ export function createManagerHandler({ store, ownerToken, origin, host, backendL
   function hasValidHost(request) {
     return request.headers.get('host') === host;
   }
+  // Only ever called for non-GET /api/* (see below): a state-changing call
+  // must carry this exact Origin. A missing Origin is a denial, not an
+  // exemption — the GET navigation case that used to excuse an absent header
+  // never reaches this function in the first place.
   function hasValidOrigin(request) {
-    const requestOrigin = request.headers.get('origin');
-    return !requestOrigin || requestOrigin === origin; // absent Origin = same-origin navigation (the initial GET)
+    return request.headers.get('origin') === origin;
   }
 
   return async function handleManagerRequest(request) {
@@ -64,7 +67,14 @@ export function createManagerHandler({ store, ownerToken, origin, host, backendL
 }
 
 function json(body, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'content-type': 'application/json',
+      'cache-control': 'private, no-store',
+      'referrer-policy': 'no-referrer',
+    },
+  });
 }
 
 // Allow-listed row for GET /api/state, same shape for both backends. Digests,

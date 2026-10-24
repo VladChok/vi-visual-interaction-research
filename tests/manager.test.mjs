@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createManagerHandler } from '../manager/handler.mjs';
+import { createNodeBridge, MAX_BODY_BYTES } from '../manager/server.mjs';
 import { createDomainStore, createMemoryBackend } from '../worker/v2/store.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -21,6 +23,48 @@ function req(url, init = {}) {
   const headers = new Headers(init.headers || {});
   if (!headers.has('host')) headers.set('host', HOST);
   return new Request(ORIGIN + url, { ...init, headers });
+}
+
+// A real Node socket for the P2.4-B1 bridge tests below: these exercise
+// manager/server.mjs's Host check and bounded body reading, which only exist
+// at the Node <-> fetch-Request boundary, not in createManagerHandler itself.
+// Listens on an OS-assigned port so parallel test runs never collide.
+function startBridgeServer() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      const hostHeader = `127.0.0.1:${port}`;
+      const origin = `http://127.0.0.1:${port}`;
+      const ownerToken = 'bridge-test-token';
+      const store = createDomainStore(createMemoryBackend());
+      const handleManagerRequest = createManagerHandler({ store, ownerToken, origin, host: hostHeader });
+      const listener = createNodeBridge({ handleManagerRequest, hostHeader, maxBodyBytes: MAX_BODY_BYTES, origin });
+      server.on('request', listener);
+      resolve({ server, port, hostHeader, origin, ownerToken });
+    });
+  });
+}
+
+function closeServer(server) {
+  return new Promise(resolve => server.close(resolve));
+}
+
+// http.request (not fetch) because fetch silently drops a manually set Host
+// header on a real network request — exactly the header these tests need to
+// control.
+function rawRequest({ host, port, path: reqPath, method = 'POST', headers = {}, body }) {
+  return new Promise((resolve, reject) => {
+    const request = http.request({ host, port, path: reqPath, method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
+    });
+    request.on('error', reject);
+    if (body !== undefined) request.write(body);
+    request.end();
+  });
 }
 
 // --- 15. unavailable outside loopback ---
@@ -209,4 +253,75 @@ test('17. local mode: no Manager route returns session/device cookie values, ids
     assert.ok(!text.includes(rawKey) && !text.includes(newKey), 'raw keys appear only in create / replace-key');
   }
   assert.ok(stateResponses[1].text.includes('"lastLoginAt"'));
+});
+
+// ---- P2.4-B1: bounded body reading, strict Origin, response headers -------
+
+test('P2.4-B1 8. the Manager Node bridge rejects a body over 4096 bytes with 413, before it reaches the handler', async () => {
+  const { server, port, hostHeader, origin, ownerToken } = await startBridgeServer();
+  try {
+    const body = JSON.stringify({ label: 'x'.repeat(5000) });
+    const res = await rawRequest({
+      host: '127.0.0.1', port, path: '/api/users', method: 'POST',
+      headers: {
+        host: hostHeader, origin, 'x-owner-token': ownerToken,
+        'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
+      },
+      body,
+    });
+    assert.equal(res.status, 413);
+    assert.deepEqual(JSON.parse(res.text), { error: 'payload_too_large' });
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test('P2.4-B1 9. the Manager Node bridge rejects a mismatched Host before reading any body', async () => {
+  const { server, port, origin, ownerToken } = await startBridgeServer();
+  try {
+    const body = JSON.stringify({ label: 'x' });
+    const res = await rawRequest({
+      host: '127.0.0.1', port, path: '/api/users', method: 'POST',
+      headers: {
+        host: 'evil.example:9999', origin, 'x-owner-token': ownerToken,
+        'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
+      },
+      body,
+    });
+    assert.equal(res.status, 403);
+    assert.equal(res.text, 'Forbidden (host)');
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test('P2.4-B1 10. POST /api/* without an Origin header is rejected (no exemption for a missing Origin)', async () => {
+  const { handle } = makeHandler();
+  const res = await handle(req('/api/users', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-owner-token': TOKEN }, // no origin header at all
+    body: JSON.stringify({ label: 'x' }),
+  }));
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).error, 'forbidden_origin');
+});
+
+test('P2.4-B1 11. Manager API responses carry Cache-Control: private, no-store and Referrer-Policy: no-referrer', async () => {
+  const { handle } = makeHandler();
+  const stateRes = await handle(req('/api/state', { headers: { 'x-owner-token': TOKEN } }));
+  assert.equal(stateRes.headers.get('cache-control'), 'private, no-store');
+  assert.equal(stateRes.headers.get('referrer-policy'), 'no-referrer');
+
+  const createRes = await handle(req('/api/users', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: ORIGIN, 'x-owner-token': TOKEN },
+    body: JSON.stringify({ label: 'cache-header-check' }),
+  }));
+  assert.equal(createRes.headers.get('cache-control'), 'private, no-store');
+  assert.equal(createRes.headers.get('referrer-policy'), 'no-referrer');
+
+  // Even a denial is a json() API response and must carry the same headers.
+  const denied = await handle(req('/api/state'));
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.get('cache-control'), 'private, no-store');
 });

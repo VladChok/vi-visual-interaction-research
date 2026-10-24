@@ -66,6 +66,8 @@ async function route(request, env) {
   if (!ACTIONS.has(action)) return json({ error: 'not_found' }, 404);
   if (request.method !== 'POST') return methodNotAllowed('POST');
   const body = await readJson(request);
+  if (body === BODY_OVERSIZED) return payloadTooLarge();
+  if (body === BODY_MALFORMED) return invalidJson();
   const response = await runAction(action, user, body);
   await registry.audit(action, userId, response.ok ? 'ok' : `http_${response.status}`);
   return response;
@@ -100,6 +102,8 @@ async function runAction(action, user, body) {
 
 async function createUser(request, env, registry) {
   const body = await readJson(request);
+  if (body === BODY_OVERSIZED) return payloadTooLarge();
+  if (body === BODY_MALFORMED) return invalidJson();
   const label = typeof body.label === 'string' ? body.label.trim() : '';
   if (!label || label.length > MAX_LABEL_LENGTH) return json({ error: 'invalid_label' }, 400);
   if (body.requestId !== undefined && !(typeof body.requestId === 'string' && REQUEST_ID_RE.test(body.requestId))) {
@@ -164,15 +168,66 @@ function projectState(s) {
   };
 }
 
-async function readJson(request) {
-  try {
-    const text = await request.text();
-    if (text.length > MAX_BODY_BYTES) return {};
-    const value = JSON.parse(text || '{}');
-    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  } catch {
-    return {};
+// Sentinels distinguish "body too big" (413) from "body is not valid JSON"
+// (400) from a legitimate empty body (treated as {}) — readJson() used to
+// fold all three into {}, which silently fed a malformed request into the
+// normal action logic instead of rejecting it up front.
+const BODY_OVERSIZED = Symbol('body_oversized');
+const BODY_MALFORMED = Symbol('body_malformed');
+
+// Bounded text read: the Content-Length header is a cheap first filter, but
+// the real guard is the running byte count across the stream, which also
+// catches chunked bodies and an understated Content-Length. Reading stops —
+// the reader is cancelled — the moment the count is exceeded.
+async function readBoundedText(request, maxBytes) {
+  const declared = Number(request.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    try { await request.body?.cancel(); } catch {}
+    return BODY_OVERSIZED;
   }
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    let step;
+    try {
+      step = await reader.read();
+    } catch {
+      return '';
+    }
+    if (step.done) break;
+    total += step.value.byteLength;
+    if (total > maxBytes) {
+      try { await reader.cancel(); } catch {}
+      return BODY_OVERSIZED;
+    }
+    chunks.push(step.value);
+  }
+  const buf = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { buf.set(chunk, offset); offset += chunk.byteLength; }
+  return new TextDecoder().decode(buf);
+}
+
+async function readJson(request) {
+  const text = await readBoundedText(request, MAX_BODY_BYTES);
+  if (text === BODY_OVERSIZED) return BODY_OVERSIZED;
+  if (text === '') return {};
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : BODY_MALFORMED;
+  } catch {
+    return BODY_MALFORMED;
+  }
+}
+
+function payloadTooLarge() {
+  return json({ error: 'payload_too_large' }, 413);
+}
+
+function invalidJson() {
+  return json({ error: 'invalid_json' }, 400);
 }
 
 function methodNotAllowed(allow) {

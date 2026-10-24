@@ -381,6 +381,34 @@ test('14. the registry cannot bypass per-user Durable Object checks', async () =
   assertNoSecrets(JSON.stringify(dump));
 });
 
+// ---- P2.4-B1: bounded body reading on the Admin Worker ---------------------
+
+test('P2.4-B1 6. an admin body over 4096 bytes is rejected with 413', async () => {
+  const res = await adminFetch('/admin/users', { method: 'POST', body: { label: 'x'.repeat(5000) } });
+  assert.equal(res.status, 413);
+  const text = await res.text();
+  assertNoSecrets(text);
+  assert.equal(text, JSON.stringify({ error: 'payload_too_large' }));
+});
+
+test('P2.4-B1 7. an unauthorized admin request never reads the body: an oversized body from an unauthenticated caller still gets 401, not 413', async () => {
+  const res = await adminFetch('/admin/users', { method: 'POST', token: null, body: { label: 'x'.repeat(5000) } });
+  assert.equal(res.status, 401);
+  assert.equal(await res.text(), JSON.stringify({ error: 'unauthorized' }));
+});
+
+test('P2.4-B1 malformed admin JSON body is rejected with a safe 400, not folded into an empty body', async () => {
+  const res = await admin.fetch(ADMIN + '/admin/users', {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + ADMIN_TOKEN, 'content-type': 'application/json' },
+    body: '{not valid json',
+  });
+  assert.equal(res.status, 400);
+  const text = await res.text();
+  assertNoSecrets(text);
+  assert.equal(text, JSON.stringify({ error: 'invalid_json' }));
+});
+
 // ---- 15–16: persistence and the unchanged local mode -----------------------
 
 test('15. restarting both Durable Objects preserves users, keys, devices and sessions', async () => {

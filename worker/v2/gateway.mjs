@@ -71,6 +71,7 @@ async function login(request, env, url) {
   if (!isSameOrigin(request, url)) return json({ error: 'forbidden' }, 403);
   const store = createDurableObjectStore(env);
   const rawKey = await readKeyFromBody(request);
+  if (rawKey === BODY_OVERSIZED) return payloadTooLarge();
   if (!rawKey) return invalidKey();
 
   const deviceToken = parseCookie(request.headers.get('cookie'), DEVICE_COOKIE);
@@ -102,12 +103,51 @@ function isSameOrigin(request, url) {
   return request.headers.get('origin') === url.origin;
 }
 
-async function readKeyFromBody(request) {
+// Sentinel: the body exceeded MAX_LOGIN_BODY_BYTES. Distinguished from an
+// empty/invalid key so the gateway can answer 413 instead of folding an
+// oversized request into the same response as a wrong key.
+const BODY_OVERSIZED = Symbol('body_oversized');
+
+// Reads the body as text without ever buffering more than maxBytes: the
+// Content-Length header is a cheap first filter, but the actual guard is the
+// running byte count across the stream, which also catches chunked bodies
+// (no Content-Length) and a Content-Length that understates the real size.
+// Reading stops — the reader is cancelled — the moment the count is exceeded.
+async function readBoundedText(request, maxBytes) {
   const declared = Number(request.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > MAX_LOGIN_BODY_BYTES) return '';
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    try { await request.body?.cancel(); } catch {}
+    return BODY_OVERSIZED;
+  }
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    let step;
+    try {
+      step = await reader.read();
+    } catch {
+      return '';
+    }
+    if (step.done) break;
+    total += step.value.byteLength;
+    if (total > maxBytes) {
+      try { await reader.cancel(); } catch {}
+      return BODY_OVERSIZED;
+    }
+    chunks.push(step.value);
+  }
+  const buf = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { buf.set(chunk, offset); offset += chunk.byteLength; }
+  return new TextDecoder().decode(buf);
+}
+
+async function readKeyFromBody(request) {
+  const text = await readBoundedText(request, MAX_LOGIN_BODY_BYTES);
+  if (text === BODY_OVERSIZED) return BODY_OVERSIZED;
   try {
-    const text = await request.text();
-    if (text.length > MAX_LOGIN_BODY_BYTES) return '';
     const contentType = request.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
       const body = JSON.parse(text);
@@ -126,6 +166,10 @@ async function readKeyFromBody(request) {
 // expired, disabled and device mismatch — no oracle on which check failed.
 function invalidKey() {
   return json({ error: 'invalid_key' }, 401);
+}
+
+function payloadTooLarge() {
+  return json({ error: 'payload_too_large' }, 413);
 }
 
 function unauthorized(request, hadSessionCookie) {
