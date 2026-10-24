@@ -222,6 +222,59 @@ Both limits (`30`/`60` and `20`/`60`) are declared once in `wrangler.admin.jsonc
 
 `tests/rate-limit.test.mjs`: pure unit tests of `checkRateLimit()`/`hashedIpKey()` against a fake binding — no wrangler harness, no network — covering the documented call contract (`{ key }` only), the pass-through-when-not-enforced case, every fail-closed branch (missing binding, missing/empty key, invalid period, the binding call throwing, an ambiguous/malformed response), the within-limit and over-limit/`Retry-After` cases, that the JS-side limit/period constants match both wrangler configs, and `hashedIpKey`'s determinism, scope separation, and refusal to ever embed the raw IP or salt in its output. `tests/access-v2-gateway.test.mjs` and `tests/access-v2-admin.test.mjs` each gained end-to-end tests against the real local `ratelimits` binding (Wrangler's local runtime, the same `RateLimiterObject`): unenforced mode is proven unaffected (every pre-existing test in both files already ran this way), enforced mode allows exactly the configured number of attempts per IP/scope and `429`s beyond it with the right `Retry-After`, different IPs/scopes don't share a bucket, reads are never mutation-rate-limited, a normal create → revoke-session flow is proven correct *while still under the limit* (not just that denial works), authentication remains mandatory even when the rate limit is satisfied, `*_ENV=production` is proven to reject a disabled or enforced-but-unconfigured limiter (and to leave a correctly-configured one working), and no response ever contains the salt, an IP, or the admin token.
 
+## P2.4-B4 — Recoverable user creation (M-04, local only)
+
+Creating a user touches two Durable Objects (registry, then the user's `AccessUser`) with no transaction spanning both — deliberately: none is built. Instead every partial outcome is visible, explicit and recoverable, and none can grant access or mint a second key.
+
+### State model — unchanged: `pending` → `ready`
+
+- `pending`: reserved in the registry; the `AccessUser` object may or may not exist yet. `ready`: the object exists and the registry confirmed it.
+- `pending → ready` only through `completeReady()`, which flips the state **and** closes that creation's audit row in one registry transaction — "ready but audit missing" cannot exist for creation.
+- Audit rows are opened as `started` before the operation they record and closed afterwards. `started` = outcome never confirmed; reconcile records it as `unconfirmed` (never deleted; a late close still overwrites it).
+- No new states. The only schema change is B4-F01's additive registry v2 (below); `users.state` and `audit.outcome` carry the rest.
+
+### Invariants
+
+1. The same `requestId` never creates a second user (registry `request_id` is unique; retries reuse the row).
+2. No second active key by accident: `AccessUser.init` mints only into an empty object; a retry or recovery of an existing object answers `409 already_created` + `recovery: "replace_key_required"`; replacing is always an explicit OWNER `replace-key` (with `expectedKeyVersion`).
+3. Pending users are listed (`GET /admin/users` `registryState`, `GET /admin/recovery`, Manager `GET /api/recovery`, `registryState` in `/api/state`).
+4–5. The registry never authorises: login and sessions are decided only by `AccessUser`. A registry row alone grants nothing; a delivered key works even while its registry row is still `pending`.
+6. Raw keys are never stored; once `init` succeeded, its raw key is always delivered in that response, even if the registry step afterwards fails (`registryState: "unconfirmed"`, `recovery: "reconcile_required"`).
+7. Reconcile is idempotent: it only moves `pending → ready` for users whose object exists, marks `started` audit rows `unconfirmed`, and never initialises an object or mints a key.
+
+### The four broken cases
+
+| Case | What the caller gets | What fixes it |
+| --- | --- | --- |
+| A. reserved, object not initialised | `503` (generic, or `creation_incomplete` + `userId` if `init` was ambiguous) | retry with the same `requestId`, or `POST /admin/recovery/:id/complete` (raw key once) |
+| B. object initialised, registry `pending` | `201` with the raw key and `registryState: "unconfirmed"` — or, if `init`'s own reply was lost, `503 creation_incomplete` and the key is gone | reconcile; if the key was lost, explicit `replace-key` |
+| C. ready, audit write failed | creation: impossible (atomic). Other mutations: success + `audit: "unconfirmed"`; if the audit row cannot even be opened, `503 audit_unavailable` and the operation does **not** run | reconcile classifies the row `unconfirmed` |
+| D. succeeded, response lost | retry with the same `requestId` → `409 already_created`, `recovery: "replace_key_required"` (no key re-sent, none minted) | explicit `replace-key` if the key never arrived |
+
+A **different** `requestId` is, by definition, a new creation and makes a second user. The Manager therefore generates one `requestId` per click and, on a lost response or a `503`, retries **that same** `requestId` once (`manager/remoteStore.mjs`).
+
+### Key TTL policy across recovery (B4-F01)
+
+The create request's key policy is recorded by its first attempt and governs every later attempt, so recovery can never turn a time-limited key into an open-ended one.
+
+- Registry schema **v2** (additive, versioned): `users.key_policy` (`none` | `ttl`; `NULL` = row predates v2) and `users.key_expires_at` (absolute deadline fixed at request time). A v1 registry is migrated on start in one transaction; every existing row is kept and reads as policy `unknown`. Metadata only — no key, digest or token.
+- `keyTtlSeconds` absent or `null` → explicit `none` (no expiry, the existing semantics). A positive integer → `ttl`. Anything else → `400 invalid_ttl` before anything is reserved (previously a malformed value silently meant "no expiry").
+- Same-`requestId` retry and `complete` mint the key with only the time **left** to the original deadline (rounded down) — never later than the first request asked for. Deadline passed → `409 key_ttl_elapsed`, no key.
+- Policy `unknown` (pre-v2 pending rows) is never guessed: `complete` and same-`requestId` retries answer `409 key_policy_unknown` until the OWNER sends an explicit decision — `{ "keyPolicy": "none" }` or `{ "keyPolicy": "ttl", "keyTtlSeconds": N }` (Manager: same body on `POST /api/recovery/:id/complete`). A known policy cannot be overridden (`409 key_policy_fixed`).
+- `GET /admin/recovery` and Manager `GET /api/recovery` show `keyPolicy` and `keyDeadline` per pending user.
+
+### OWNER operations (Admin API, all behind admin auth; POSTs also behind the mutation rate limit)
+
+- `GET /admin/recovery` — pending users (`accessUser: initialized | not_initialized`, live `keyStatus`, suggested next step) and unconfirmed audit rows.
+- `POST /admin/recovery/reconcile` — idempotent finish of everything that can be finished without a key.
+- `POST /admin/recovery/:id/complete` — for a `pending` user only: initialises a never-initialised object (raw key once, under the recorded key policy — see B4-F01), or confirms an existing one (`409 already_created`). `409 already_ready` once done.
+- Replacement of a lost key: the existing `POST /admin/users/:id/replace-key`.
+- Manager (DO mode): `GET /api/recovery`, `POST /api/recovery/reconcile`, `POST /api/recovery/:id/complete` (owner-token + Origin as every `/api/*`). Local JSON mode answers `404 not_supported` — its create is a single atomic write.
+
+### Tests
+
+`npm run test:recovery` (`tests/access-v2-recovery.test.mjs`, in `npm test`): failures injected after reserve, after `init`, before/after `completeReady`, at audit open/close, and after a successful response; plus same/different `requestId`, five concurrent completes, repeated reconcile, explicit replacement, pending visibility, registry-only forgery, login and revoke after recovery, no secrets in registry rows, recovery views or runtime logs; and for B4-F01: TTL kept (never extended) through complete and retry, elapsed deadline → no key, explicit no-expiry kept, malformed TTL rejected, and a real v1 → v2 registry migration with legacy rows that need an explicit OWNER decision.
+
 ## QA status (Access Manager UI)
 
 Below 760px the user table switches to one card per user (column name shown per field, statuses as color + text, actions stacked full-width); the desktop table is unchanged.
@@ -239,12 +292,14 @@ Below 760px the user table switches to one card per user (column name shown per 
 - Production Cloudflare Access is not configured: as of P2.4-B2 the `cloudflare-access` admin mode fully verifies a Service Auth JWT (signature, `iss`/`aud`/`exp`/`nbf`/`iat`, algorithm, service identity) against a configured team's JWKS, but no real Access application, Service Auth policy or service token exists anywhere — see **Policy contract (not yet created)** under P2.4-B2 for exactly what still needs to be set up by hand, and on which Cloudflare dashboard, before this mode can be turned on for real.
 - Rate limiting (gateway login, Admin Worker auth attempts, Admin Worker mutations) is implemented as of P2.4-B3 but is a no-op unless each Worker's `*_RATE_LIMIT_MODE` is explicitly `enforced` — see "P2.4-B3" below. No real Cloudflare Rate Limiting resource was created; `namespace_id` in both wrangler configs is a local placeholder label.
 - Independent mobile QA of the Access Manager (BROWSER / OBSERVER) is still pending — see the QA status table.
+- Creation recovery (P2.4-B4) has no Manager UI controls yet: the page was out of scope, so pending users appear in the table with the non-active (red) user badge rather than a "pending" label, and reconcile / complete are Manager API calls (`/api/recovery*`, owner-token + Origin), not buttons. Replace key is the existing button.
+- A legacy (pre-registry-v2) pending user whose create was interrupted needs an explicit key-policy decision from the OWNER before it can be completed. A different `requestId` always creates a separate user — a client that retries with a fresh one (instead of the same one, as the Manager does) duplicates the user, not the key.
 - Shared local state needs the single-runtime launcher (`npm run dev:access-cf`); two separate `wrangler dev` sessions do not share the Durable Objects. The launcher's state and secrets are temporary: users created there disappear when it stops. If it is killed instead of stopped with Ctrl+C, delete the admin token file by hand.
 - The standalone `npm run dev:worker-cf` (gateway only) still cannot create users; end-to-end login is covered by the tests and by the launcher run.
 - `wrangler dev` (not the tests, not a deployed Worker) also serves Miniflare's Local Explorer API at `/cdn-cgi/local/explorer/*` on the same loopback port, outside the gateway; it can inspect local Durable Object storage (digests only). Wrangler 4.152.0 has no flag to turn it off.
 - Static Assets' default `html_handling` answers `/index.html` with a 307 to `/` — after the gate, so only for valid sessions.
 - Windows: `wrangler dev --persist-to` under a very long path fails with `SQLITE_CANTOPEN` (path length limit); the default `.wrangler/state` (git-ignored) works.
-- Node: the local servers still run on Node ≥ 18 (`engines`), but Wrangler 4.152.0 requires Node ≥ 22, so `npm test`, `npm run test:do`, `npm run test:gateway`, `npm run test:admin`, `npm run dev:worker-cf` and `npm run dev:access-cf` need Node ≥ 22 (verified on Node 24.19.0).
+- Node: the local servers still run on Node ≥ 18 (`engines`), but Wrangler 4.152.0 requires Node ≥ 22, so `npm test`, `npm run test:do`, `npm run test:gateway`, `npm run test:admin`, `npm run test:recovery`, `npm run dev:worker-cf` and `npm run dev:access-cf` need Node ≥ 22 (verified on Node 24.19.0).
 - OS: Wrangler's README states it is "only supported on macOS 13.5+, Windows 11, and Linux distros that support glib 2.35" (following `workerd`'s OS policy). P2.1–P2.3 were developed and tested on Windows 10 Pro (build 19045), where all tests pass, but that platform is outside official support.
 - `npm audit` (2026-10-24): 3 findings, all in the local dev toolchain — `undici` 7.0.0–7.30.0 bundled via `miniflare` (high; GHSA-4qv8-2p9j-2685, GHSA-f72v-6w45-q472, GHSA-xjj6-f33q-929c), reported transitively as moderate on `miniflare` and `wrangler`. None of it ships in Worker code. npm's only suggested fix is downgrading to `wrangler@4.35.0`, which was not applied.
 - The file-backed store (`createFileBackend`) used by the local dev server and Manager is a single JSON file with no distributed consistency properties — fine for one local OWNER, not representative of a real DO deployment.

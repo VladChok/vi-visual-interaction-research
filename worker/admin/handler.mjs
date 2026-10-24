@@ -12,10 +12,28 @@
 //   POST /admin/users/:id/replace-key       new key (raw key once); needs expectedKeyVersion
 //   POST /admin/users/:id/status            { status: 'active' | 'disabled' }
 //
+//   GET  /admin/recovery                    pending users + unconfirmed audit rows
+//   POST /admin/recovery/reconcile          idempotent: ready initialised pending users,
+//                                           mark never-confirmed audit rows 'unconfirmed'
+//   POST /admin/recovery/:id/complete       finish a pending creation (raw key once, only
+//                                           if the user object was never initialised)
+//
 // The registry only lists users; every decision is made by the user's own
 // AccessUser object. Responses are allow-listed projections: no digests, no
-// session or device tokens, no internal session/device ids. Only create and
-// replace-key return a raw key, exactly once.
+// session or device tokens, no internal session/device ids. Only create,
+// replace-key and recovery-complete return a raw key, exactly once.
+//
+// P2.4-B4 (M-04) — recoverable creation, no cross-object transaction:
+//   reserve (registry, opens audit) → init (AccessUser) → completeReady
+//   (registry: ready + audit, one transaction). Once init has minted a key,
+//   that raw key is delivered even if the registry step fails afterwards; the
+//   response then says `registryState: "unconfirmed"` and reconcile finishes
+//   the job. A retry with the same requestId never mints a second key: an
+//   already-initialised user answers 409 `already_created` with
+//   `recovery: "replace_key_required"` — replacing a lost key is always an
+//   explicit OWNER replace-key. Other mutations open their audit row first
+//   (no row → the operation does not run) and report `audit: "unconfirmed"`
+//   if the row could not be closed afterwards.
 //
 // P2.4-B3: two independent, no-op-unless-enforced rate limits (M-03):
 // ADMIN_AUTH_RATE_LIMITER throttles authentication *attempts* (before
@@ -97,6 +115,7 @@ async function checkMutationRateLimit(env) {
 
 async function route(request, env) {
   const parts = new URL(request.url).pathname.split('/').filter(Boolean);
+  if (parts[0] === 'admin' && parts[1] === 'recovery' && parts.length <= 4) return routeRecovery(request, env, parts);
   if (parts[0] !== 'admin' || parts[1] !== 'users' || parts.length > 4) return json({ error: 'not_found' }, 404);
   const registry = env.ACCESS_REGISTRY.get(env.ACCESS_REGISTRY.idFromName('registry'));
 
@@ -128,9 +147,28 @@ async function route(request, env) {
   const body = await readJson(request);
   if (body === BODY_OVERSIZED) return payloadTooLarge();
   if (body === BODY_MALFORMED) return invalidJson();
+  // No audit row, no operation: a security action never runs unrecorded.
+  let auditId;
+  try {
+    ({ auditId } = await registry.beginAudit(action, userId));
+  } catch {
+    return json({ error: 'audit_unavailable' }, 503);
+  }
   const response = await runAction(action, user, body);
-  await registry.audit(action, userId, response.ok ? 'ok' : `http_${response.status}`);
-  return response;
+  return closeAudit(registry, auditId, response);
+}
+
+// The operation already happened; a failed audit close must not hide that.
+// The caller gets the real result plus `audit: "unconfirmed"`, and the row
+// stays 'started' for reconcile to classify.
+async function closeAudit(registry, auditId, response) {
+  try {
+    await registry.finishAudit(auditId, response.ok ? 'ok' : `http_${response.status}`);
+    return response;
+  } catch {
+    const body = await response.json();
+    return json({ ...body, audit: 'unconfirmed' }, response.status);
+  }
 }
 
 async function runAction(action, user, body) {
@@ -170,24 +208,191 @@ async function createUser(request, env, registry) {
     return json({ error: 'invalid_request_id' }, 400);
   }
   const requestId = body.requestId ?? randomToken(16);
-  const options = Number.isInteger(body.keyTtlSeconds) ? { keyTtlSeconds: body.keyTtlSeconds } : null;
+  // An absent or null TTL is an explicit "no expiry"; anything else must be a
+  // positive integer. (Before B4-F01 a malformed value silently became "no
+  // expiry" — the opposite of what the caller asked for.)
+  const keyTtlSeconds = body.keyTtlSeconds ?? null;
+  if (keyTtlSeconds !== null && !isPositiveInteger(keyTtlSeconds)) return json({ error: 'invalid_ttl' }, 400);
 
   // Registry first: a creation that fails half-way stays visible as `pending`.
-  const reservation = await registry.reserve(requestId, label);
-  const init = await userStub(env, reservation.userId).init(reservation.userId, label, options);
+  // If reserve() itself fails, nothing that grants access exists yet: 503,
+  // and a retry with the same requestId starts over safely. The key policy is
+  // recorded here, by the first attempt, and governs every later attempt.
+  const reservation = await registry.reserve(requestId, label, keyTtlSeconds);
+  const { userId, auditId } = reservation;
+  if (reservation.reused && reservation.state === 'ready') {
+    await finishAuditQuietly(registry, auditId, 'already_created');
+    return alreadyCreated(userId);
+  }
+  return initialiseAndConfirm(env, registry, { userId, label: reservation.label, auditId, keyPolicy: reservation.keyPolicy });
+}
+
+const isPositiveInteger = (value) => Number.isInteger(value) && value > 0;
+
+// The recorded policy → AccessUser.init options. A 'ttl' policy yields only
+// the time LEFT until the deadline fixed at request time (rounded down), so a
+// late retry or recovery can never outlive the original request; once the
+// deadline has passed no key is minted at all. 'unknown' (pre-v2 rows) is
+// never guessed.
+function keyOptionsFor(keyPolicy) {
+  if (keyPolicy?.mode === 'none') return { ok: true, options: null };
+  if (keyPolicy?.mode === 'ttl') {
+    const remainingSeconds = Math.floor((keyPolicy.expiresAtMs - Date.now()) / 1000);
+    if (remainingSeconds < 1) return { ok: false, error: 'key_ttl_elapsed', recovery: 'create_a_new_user' };
+    return { ok: true, options: { keyTtlSeconds: remainingSeconds } };
+  }
+  return { ok: false, error: 'key_policy_unknown', recovery: 'complete_with_explicit_key_policy' };
+}
+
+// Shared by create (and its same-requestId retry) and recovery-complete.
+async function initialiseAndConfirm(env, registry, { userId, label, auditId, keyPolicy }) {
+  const keyOptions = keyOptionsFor(keyPolicy);
+  if (!keyOptions.ok) {
+    // No key may be minted under this policy. An object that already exists
+    // needs no key, though — confirm it instead of reporting a policy error.
+    if (await userStub(env, userId).getState()) {
+      await confirmReadyQuietly(registry, userId, auditId, 'already_created');
+      return alreadyCreated(userId);
+    }
+    await finishAuditQuietly(registry, auditId, keyOptions.error);
+    return json({ error: keyOptions.error, userId, recovery: keyOptions.recovery }, 409);
+  }
+  const options = keyOptions.options;
+  let init;
+  try {
+    init = await userStub(env, userId).init(userId, label, options);
+  } catch {
+    // Ambiguous: the object may or may not have committed. Retrying the same
+    // requestId (or recovery-complete) settles it without a second key.
+    await finishAuditQuietly(registry, auditId, 'init_unconfirmed');
+    return json({ error: 'creation_incomplete', userId, recovery: 'retry_same_request_id' }, 503);
+  }
   if (!init.ok) {
     if (init.reason === 'already_initialized') {
-      await registry.markReady(reservation.userId);
-      await registry.audit('create_user', reservation.userId, 'already_created');
-      // The first key was shown once and cannot be recovered: use replace-key.
-      return json({ error: 'already_created', userId: reservation.userId }, 409);
+      // Created earlier, its raw key was shown once (or lost in transit) and
+      // is not recoverable: confirm ready, never mint a replacement silently.
+      await confirmReadyQuietly(registry, userId, auditId, 'already_created');
+      return alreadyCreated(userId);
     }
-    await registry.audit('create_user', reservation.userId, init.reason);
+    await finishAuditQuietly(registry, auditId, init.reason);
     return json({ error: init.reason }, 400);
   }
-  await registry.markReady(reservation.userId);
-  await registry.audit('create_user', reservation.userId, 'ok');
-  return json({ user: projectUser(init.user), key: projectKey(init.key), rawKey: init.rawKey }, 201);
+  // From here the only copy of the raw key is in this response: deliver it
+  // whatever the registry does next.
+  const confirmed = await confirmReadyQuietly(registry, userId, auditId, 'ok');
+  return json({
+    user: projectUser(init.user),
+    key: projectKey(init.key),
+    rawKey: init.rawKey,
+    registryState: confirmed ? 'ready' : 'unconfirmed',
+    ...(confirmed ? {} : { recovery: 'reconcile_required' }),
+  }, 201);
+}
+
+function alreadyCreated(userId) {
+  return json({ error: 'already_created', userId, recovery: 'replace_key_required' }, 409);
+}
+
+// Registry follow-ups that must not turn a committed user operation into an
+// error response. A false return is reported to the caller explicitly
+// (registryState / audit "unconfirmed") and left for reconcile.
+async function confirmReadyQuietly(registry, userId, auditId, outcome) {
+  try {
+    return (await registry.completeReady(userId, auditId, outcome)).ok === true;
+  } catch {
+    return false;
+  }
+}
+
+async function finishAuditQuietly(registry, auditId, outcome) {
+  try {
+    return (await registry.finishAudit(auditId, outcome)).ok === true;
+  } catch {
+    return false;
+  }
+}
+
+async function routeRecovery(request, env, parts) {
+  const registry = env.ACCESS_REGISTRY.get(env.ACCESS_REGISTRY.idFromName('registry'));
+
+  if (parts.length === 2) {
+    if (request.method !== 'GET') return methodNotAllowed('GET');
+    const pending = await registry.listPending();
+    const pendingUsers = await Promise.all(pending.map(async (entry) => {
+      const state = await userStub(env, entry.userId).getState();
+      const liveKey = state?.keys.find(k => k.status === 'unused' || k.status === 'claimed') ?? null;
+      return {
+        userId: entry.userId,
+        label: entry.label,
+        createdAt: entry.createdAt,
+        accessUser: state ? 'initialized' : 'not_initialized',
+        keyStatus: liveKey ? liveKey.status : null,
+        keyPolicy: entry.keyPolicy.mode,
+        keyDeadline: entry.keyPolicy.expiresAtMs === null ? null : new Date(entry.keyPolicy.expiresAtMs).toISOString(),
+        // What the OWNER can do next. Nothing here mints a key on its own.
+        recovery: state
+          ? (liveKey?.status === 'unused' ? 'reconcile; replace_key if the raw key was lost' : 'reconcile')
+          : (entry.keyPolicy.mode === 'unknown' ? 'complete with an explicit keyPolicy' : 'complete'),
+      };
+    }));
+    return json({ pendingUsers, unfinishedAudits: await registry.listUnfinishedAudits() });
+  }
+
+  if (request.method !== 'POST') return methodNotAllowed('POST');
+  const rateLimit = await checkMutationRateLimit(env);
+  if (!rateLimit.allowed) return rateLimit.reason === 'limited' ? rateLimited(rateLimit.retryAfterSeconds) : json({ error: 'unavailable' }, 503);
+  const body = await readJson(request);
+  if (body === BODY_OVERSIZED) return payloadTooLarge();
+  if (body === BODY_MALFORMED) return invalidJson();
+
+  if (parts.length === 3 && parts[2] === 'reconcile') {
+    // Idempotent: only ever moves pending → ready for users whose object
+    // really exists, and classifies never-closed audit rows. Never mints keys,
+    // never initialises an object.
+    const readied = [];
+    const stillPending = [];
+    for (const entry of await registry.listPending()) {
+      const state = await userStub(env, entry.userId).getState();
+      if (!state) {
+        stillPending.push({ userId: entry.userId, reason: 'not_initialized' });
+        continue;
+      }
+      await registry.completeReady(entry.userId, null, 'reconciled_ready');
+      readied.push(entry.userId);
+    }
+    const { count } = await registry.markUnfinishedAuditsUnconfirmed();
+    return json({ ok: true, readied, stillPending, auditsMarkedUnconfirmed: count });
+  }
+
+  if (parts.length === 4 && parts[3] === 'complete' && isUserId(parts[2])) {
+    const entry = await registry.get(parts[2]);
+    if (!entry) return json({ error: 'not_found' }, 404);
+    if (entry.state === 'ready') return json({ error: 'already_ready', userId: entry.userId }, 409);
+
+    // The key policy comes from the original request. Only a pre-v2 row,
+    // whose policy is unknown, accepts the OWNER's explicit decision:
+    //   { "keyPolicy": "none" }  or  { "keyPolicy": "ttl", "keyTtlSeconds": N }
+    let keyPolicy = entry.keyPolicy;
+    if (body.keyPolicy !== undefined) {
+      if (keyPolicy.mode !== 'unknown') return json({ error: 'key_policy_fixed', userId: entry.userId }, 409);
+      const decision = body.keyPolicy === 'none'
+        ? { policy: 'none', seconds: null }
+        : body.keyPolicy === 'ttl' && isPositiveInteger(body.keyTtlSeconds)
+          ? { policy: 'ttl', seconds: body.keyTtlSeconds }
+          : null;
+      if (!decision) return json({ error: 'invalid_key_policy' }, 400);
+      ({ keyPolicy } = await registry.setKeyPolicy(entry.userId, decision.policy, decision.seconds));
+    }
+
+    const { auditId } = await registry.beginAudit('complete_creation', entry.userId);
+    // Initialises only an object that was never initialised (raw key once,
+    // under the recorded policy); an existing one is just confirmed ready —
+    // 409 already_created tells the OWNER that a lost key needs an explicit
+    // replace-key.
+    return initialiseAndConfirm(env, registry, { userId: entry.userId, label: entry.label, auditId, keyPolicy });
+  }
+
+  return json({ error: 'not_found' }, 404);
 }
 
 async function listUsers(env, registry) {

@@ -12,12 +12,13 @@
     "manager": "node manager/server.mjs",
     "dev:worker-cf": "node scripts/build-site.mjs && wrangler dev --config wrangler.v2.jsonc --local --ip 127.0.0.1 --port 8787",
     "dev:access-cf": "node scripts/serve-access-cf-local.mjs",
-    "test": "node scripts/validate.mjs && node --test tests/site.test.mjs && node --test tests/worker.test.mjs && node --test tests/access-v2.test.mjs && node --test tests/manager.test.mjs && node --test tests/access-v2-do.test.mjs && node --test tests/access-v2-gateway.test.mjs && node --test tests/access-v2-admin.test.mjs && node --test tests/access-v2-admin-auth.test.mjs && node --test tests/rate-limit.test.mjs",
+    "test": "node scripts/validate.mjs && node --test tests/site.test.mjs && node --test tests/worker.test.mjs && node --test tests/access-v2.test.mjs && node --test tests/manager.test.mjs && node --test tests/access-v2-do.test.mjs && node --test tests/access-v2-gateway.test.mjs && node --test tests/access-v2-admin.test.mjs && node --test tests/access-v2-admin-auth.test.mjs && node --test tests/rate-limit.test.mjs && node --test tests/access-v2-recovery.test.mjs",
     "test:do": "node --test tests/access-v2-do.test.mjs",
     "test:gateway": "node --test tests/access-v2-gateway.test.mjs",
     "test:admin": "node --test tests/access-v2-admin.test.mjs",
     "test:admin-auth": "node --test tests/access-v2-admin-auth.test.mjs",
-    "test:rate-limit": "node --test tests/rate-limit.test.mjs"
+    "test:rate-limit": "node --test tests/rate-limit.test.mjs",
+    "test:recovery": "node --test tests/access-v2-recovery.test.mjs"
   },
   "engines": {
     "node": ">=18"

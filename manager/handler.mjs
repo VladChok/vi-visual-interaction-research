@@ -84,13 +84,35 @@ function publicUserFields(user) {
   return { userId: user.userId, label: user.label, status: user.status };
 }
 
-function stateRow({ user, keys, device, session, lastLoginAt }) {
+function stateRow({ user, keys, device, session, lastLoginAt, registryState }) {
   return {
     user: publicUserFields(user),
     keys: keys.map(k => ({ keyId: k.keyId, status: k.status, expiresAt: k.expiresAt ?? null, claimedAt: k.claimedAt ?? null })),
     device: device ? { claimed: true, boundAt: device.boundAt ?? null } : null,
     session: session ? { status: session.status, lastSeenAt: session.lastSeenAt ?? null } : null,
     lastLoginAt: lastLoginAt ?? null,
+    ...(registryState ? { registryState } : {}),
+  };
+}
+
+// P2.4-B4 recovery projections (DO mode): ids, labels, states and next steps
+// only — never a raw key, digest or token.
+function recoveryErrorFields(result) {
+  return {
+    error: result.error,
+    ...(result.userId ? { userId: result.userId } : {}),
+    ...(result.recovery ? { recovery: result.recovery } : {}),
+  };
+}
+
+function recoveryView(data) {
+  return {
+    pendingUsers: (data.pendingUsers ?? []).map(p => ({
+      userId: p.userId, label: p.label, createdAt: p.createdAt ?? null,
+      accessUser: p.accessUser, keyStatus: p.keyStatus ?? null,
+      keyPolicy: p.keyPolicy ?? 'unknown', keyDeadline: p.keyDeadline ?? null, recovery: p.recovery,
+    })),
+    unfinishedAudits: (data.unfinishedAudits ?? []).map(a => ({ auditId: a.auditId, at: a.at, action: a.action, userId: a.userId ?? null })),
   };
 }
 
@@ -128,8 +150,38 @@ async function routeApi(url, request, store) {
   if (path === '/api/users' && request.method === 'POST') {
     const body = await safeJson(request);
     if (!body.label) return json({ error: 'label_required' }, 400);
-    const { user, rawKey } = await store.createUser(String(body.label));
-    return json({ user: publicUserFields(user), rawKey });
+    const created = await store.createUser(String(body.label));
+    if (created.ok === false) return json(recoveryErrorFields(created), created.status ?? 409);
+    return json({
+      user: publicUserFields(created.user),
+      rawKey: created.rawKey,
+      ...(created.registryState ? { registryState: created.registryState } : {}),
+      ...(created.recovery ? { recovery: created.recovery } : {}),
+    });
+  }
+
+  // P2.4-B4: OWNER recovery of incomplete creations (DO mode only; the local
+  // JSON store has a single atomic create and nothing to recover).
+  if (path === '/api/recovery' || path.startsWith('/api/recovery/')) {
+    if (typeof store.getRecovery !== 'function') return json({ error: 'not_supported' }, 404);
+    if (path === '/api/recovery' && request.method === 'GET') return json(recoveryView(await store.getRecovery()));
+    if (path === '/api/recovery/reconcile' && request.method === 'POST') {
+      const r = await store.reconcileRecovery();
+      return json({ ok: true, readied: r.readied ?? [], stillPending: r.stillPending ?? [], auditsMarkedUnconfirmed: r.auditsMarkedUnconfirmed ?? 0 });
+    }
+    const complete = path.match(/^\/api\/recovery\/([^/]+)\/complete$/);
+    if (complete && request.method === 'POST') {
+      // Allow-listed OWNER decision, only meaningful for an unknown key policy.
+      const body = await safeJson(request);
+      const decision = {
+        ...(body.keyPolicy !== undefined ? { keyPolicy: body.keyPolicy } : {}),
+        ...(body.keyTtlSeconds !== undefined ? { keyTtlSeconds: body.keyTtlSeconds } : {}),
+      };
+      const r = await store.completeCreation(complete[1], decision);
+      if (r.ok === false) return json(recoveryErrorFields(r), r.status ?? 409);
+      return json({ ok: true, user: publicUserFields(r.user), rawKey: r.rawKey, registryState: r.registryState });
+    }
+    return json({ error: 'not_found' }, 404);
   }
 
   const actionMatch = path.match(/^\/api\/users\/([^/]+)\/(revoke-key|revoke-session|reset-device|replace-key|status)$/);

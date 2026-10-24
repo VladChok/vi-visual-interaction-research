@@ -55,10 +55,58 @@ export function createRemoteAdminStore({ baseUrl, token, serviceCredentials, fet
       return expect(await call('GET', '/admin/users')).users;
     },
 
+    // P2.4-B4: one requestId per OWNER click. If the response is lost (network
+    // error) or the Admin Worker reports an incomplete creation (503), the same
+    // requestId is retried once — never a fresh one, which would create a
+    // second user. A creation that already happened answers 409
+    // already_created: the raw key is not recoverable and the OWNER must
+    // explicitly replace it.
     async createUser(label) {
-      const created = expect(await call('POST', '/admin/users', { label, requestId: randomToken(16) }));
-      if (created.ok === false) throw new Error('admin_backend_conflict');
-      return { user: created.user, rawKey: created.rawKey };
+      const requestId = randomToken(16);
+      let result;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          result = await call('POST', '/admin/users', { label, requestId });
+        } catch {
+          result = null;
+          continue;
+        }
+        if (result.status !== 503) break;
+      }
+      if (!result) throw new Error('admin_backend_unreachable');
+      if (result.status === 201) {
+        return {
+          user: result.data.user,
+          rawKey: result.data.rawKey,
+          registryState: result.data.registryState,
+          ...(result.data.recovery ? { recovery: result.data.recovery } : {}),
+        };
+      }
+      if (result.status === 409 || (result.status === 503 && result.data.error === 'creation_incomplete')) {
+        return { ok: false, status: result.status, error: result.data.error, userId: result.data.userId, recovery: result.data.recovery };
+      }
+      throw new Error('admin_backend_' + result.status);
+    },
+
+    async getRecovery() {
+      return expect(await call('GET', '/admin/recovery'));
+    },
+
+    async reconcileRecovery() {
+      return expect(await call('POST', '/admin/recovery/reconcile', {}));
+    },
+
+    // decision is only for a pre-v2 pending user whose key policy is unknown:
+    // { keyPolicy: 'none' } or { keyPolicy: 'ttl', keyTtlSeconds: N }.
+    async completeCreation(userId, decision = {}) {
+      const result = await call('POST', '/admin/recovery/' + encodeURIComponent(userId) + '/complete', decision);
+      if (result.status === 201) {
+        return { ok: true, user: result.data.user, rawKey: result.data.rawKey, registryState: result.data.registryState };
+      }
+      if (result.status === 400 || result.status === 404 || result.status === 409) {
+        return { ok: false, status: result.status, error: result.data.error, userId: result.data.userId, recovery: result.data.recovery };
+      }
+      throw new Error('admin_backend_' + result.status);
     },
 
     async revokeActiveKey(userId) {
