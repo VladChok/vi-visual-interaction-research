@@ -1,0 +1,55 @@
+{
+  "schema": "ua.policy/1",
+  "policyVersion": 7,
+  "applications": {
+    "minecraft": {
+      "enabled": true,
+      "resourceTypes": ["server", "backup"],
+      "actions": {
+        "minecraft.server.status": { "resourceType": "server" },
+        "minecraft.server.start": { "resourceType": "server" },
+        "minecraft.backup.restore": { "resourceType": "backup" }
+      },
+      "roles": {
+        "viewer": ["minecraft.server.status"],
+        "player": ["minecraft.server.status", "minecraft.server.start"]
+      }
+    },
+    "atlas": {
+      "enabled": true,
+      "resourceTypes": ["site"],
+      "actions": {
+        "atlas.site.read": { "resourceType": "site" },
+        "atlas.settings.write": { "resourceType": "site" }
+      },
+      "roles": {
+        "reader": ["atlas.site.read"]
+      }
+    },
+    "sandbox": {
+      "enabled": false,
+      "resourceTypes": ["box"],
+      "actions": {
+        "sandbox.box.open": { "resourceType": "box" }
+      },
+      "roles": {
+        "opener": ["sandbox.box.open"]
+      }
+    }
+  },
+  "principals": {
+    "fixtureAlice0000000000": { "permissionVersion": 3 },
+    "fixtureBob000000000000": { "permissionVersion": 1 },
+    "fixtureCarol0000000000": { "permissionVersion": 2 },
+    "fixtureDave00000000000": { "permissionVersion": 0 },
+    "fixtureErin00000000000": { "permissionVersion": 5 }
+  },
+  "grants": [
+    { "grantId": "g-001", "principalId": "fixtureAlice0000000000", "applicationId": "minecraft", "role": "player", "resourceId": "minecraft:server/main" },
+    { "grantId": "g-002", "principalId": "fixtureBob000000000000", "applicationId": "minecraft", "role": "viewer", "resourceId": "minecraft:server/main" },
+    { "grantId": "g-003", "principalId": "fixtureCarol0000000000", "applicationId": "ua", "role": "grant-admin", "resourceId": "ua:application/minecraft" },
+    { "grantId": "g-005", "principalId": "fixtureErin00000000000", "applicationId": "minecraft", "role": "player", "resourceId": "minecraft:server/main" },
+    { "grantId": "g-004", "principalId": "fixtureErin00000000000", "applicationId": "minecraft", "role": "viewer", "resourceId": "minecraft:server/main" },
+    { "grantId": "g-006", "principalId": "fixtureAlice0000000000", "applicationId": "sandbox", "role": "opener", "resourceId": "sandbox:box/one" }
+  ]
+}
