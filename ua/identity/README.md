@@ -26,7 +26,7 @@ import { createIdentityGate, accessSessionVerifier, createMemoryPermissionStore 
 const gate = createIdentityGate({
   sessionVerifier: accessSessionVerifier(env),        // production boundary
   permissionStore: createMemoryPermissionStore(policy), // reference store, in-memory
-  routes,                                              // ua.routes/1, trusted server config
+  routes,                                              // ua.routes/2, trusted server config
   expectedOrigin: 'https://example.test',
 });
 const result = await gate.authorizeRequest(request);
@@ -51,7 +51,11 @@ const result = await gate.authorizeRequest(request);
 
 ## Маршруты
 
-`ua.routes/1`: `{ schema, routes: [{ method, path, application, resource, action }] }`. Таблица — доверенная серверная конфигурация, компилируется целиком или отклоняется целиком. Методы `GET`, `HEAD`, `POST`. `path` начинается с `/apps/<application>/`, сегменты — литералы или один `:id`. `resource` — `<application>:<type>/:id` (или точный id), `action` — действие этого же приложения. Пересекающиеся шаблоны отклоняются.
+`ua.routes/2`: `{ schema, effects: [{ action, effect }], routes: [{ method, path, application, resource, action }] }`. Таблица — доверенная серверная конфигурация, компилируется целиком или отклоняется целиком. Методы `GET`, `HEAD`, `POST`.
+
+**Read/write effect (UA2a-F01).** `effects` классифицирует каждое маршрутизируемое действие как `read` или `write`, ровно один раз. Effect берётся только из этого списка: не из имени действия и не из запроса. `GET` и `HEAD` допускают только `read`, `POST` — только `write`. Таблица отклоняется целиком, если действие маршрута не классифицировано (`missing_effect`), классифицировано дважды (`duplicate_effect`, `conflicting_effect`), effect не `read`/`write` (`invalid_effect`) или метод не совпадает с effect (`method_effect_mismatch`). В результате маршрута есть `route.effect`. UA-1 не меняется: effect — свойство маршрута, а не policy.
+
+Остальные правила маршрутов: `path` начинается с `/apps/<application>/`, сегменты — литералы или один `:id`. `resource` — `<application>:<type>/:id` (или точный id), `action` — действие этого же приложения. Пересекающиеся шаблоны отклоняются.
 
 Из запроса берутся только метод и путь. Значение `:id` должно соответствовать `^[A-Za-z0-9_-]{1,64}$`. Под префиксом `/apps` (без учёта регистра, включая `/apps%2F…` и `/apps\…`) любой неканонический путь отклоняется: `%`-escape, `.`/`..`, пустые сегменты, завершающий `/`, `\`, `;`, не-ASCII, длина больше 512, а также путь, который URL-парсер нормализовал бы.
 

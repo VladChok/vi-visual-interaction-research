@@ -1,18 +1,26 @@
 // Static route table: which application, resource and action a request is.
 //
-// The table is trusted server configuration (schema `ua.routes/1`), compiled
+// The table is trusted server configuration (schema `ua.routes/2`), compiled
 // once. A request contributes only its method and its path; the application,
 // the resource template and the action always come from the table. The one
 // value taken from the path is the resource id, and only from the single
 // `:id` segment of a matching route, under a fixed grammar.
 //
+// Read/write effect (UA2a-F01): the table classifies every action it routes
+// as 'read' or 'write' in its own `effects` list, once per action. The
+// effect is never derived from the action's name and never from the request.
+// GET and HEAD routes may carry only 'read' actions, POST routes only 'write'
+// actions; a table that breaks this, leaves an action unclassified or
+// classifies one twice is refused whole.
+//
 // Everything under PREFIX is protected. A path under it that is not in
 // canonical form, or that no route names, is refused; it is never passed on.
 
-export const ROUTES_SCHEMA = 'ua.routes/1';
+export const ROUTES_SCHEMA = 'ua.routes/2';
 export const PREFIX = '/apps';
 export const MAX_PATH_LENGTH = 512;
 export const MAX_ROUTES = 256;
+export const MAX_EFFECTS = 256;
 
 const METHODS = new Set(['GET', 'HEAD', 'POST']);
 const PARAM = ':id';
@@ -22,6 +30,10 @@ const APPLICATION_ID = /^[a-z][a-z0-9-]{1,31}$/;
 const RESOURCE_TEMPLATE = /^([a-z][a-z0-9-]{1,31}):([a-z][a-z0-9-]{0,31})\/(:id|[A-Za-z0-9_-]{1,64})$/;
 const ACTION_ID = /^([a-z][a-z0-9-]{1,31})\.([a-z][a-z0-9-]{0,31})\.([a-z][a-z0-9-]{0,31})$/;
 const ROUTE_KEYS = ['action', 'application', 'method', 'path', 'resource'];
+const EFFECT_KEYS = ['action', 'effect'];
+const EFFECTS = new Set(['read', 'write']);
+// The one effect each method may carry.
+const METHOD_EFFECT = Object.freeze({ GET: 'read', HEAD: 'read', POST: 'write' });
 const OBJECT_PROTO = Object.getPrototypeOf({});
 
 export const MATCH = Object.freeze({
@@ -53,7 +65,29 @@ function dataFields(value, keys) {
   return out;
 }
 
-function compileRoute(raw, index, problems) {
+// The effects list → Map(action → effect), or null with problems recorded.
+function compileEffects(list, problems) {
+  if (!Array.isArray(list) || list.length > MAX_EFFECTS) {
+    problems.push('$.effects: invalid_list');
+    return null;
+  }
+  const out = new Map();
+  list.forEach((raw, i) => {
+    const where = `$.effects[${i}]`;
+    const e = dataFields(raw, EFFECT_KEYS);
+    if (e === null) {
+      problems.push(`${where}: invalid_effect_entry`);
+      return;
+    }
+    if (typeof e.action !== 'string' || !ACTION_ID.test(e.action)) problems.push(`${where}.action: invalid_action`);
+    else if (typeof e.effect !== 'string' || !EFFECTS.has(e.effect)) problems.push(`${where}.effect: invalid_effect`);
+    else if (out.has(e.action)) problems.push(`${where}.action: ${out.get(e.action) === e.effect ? 'duplicate_effect' : 'conflicting_effect'}`);
+    else out.set(e.action, e.effect);
+  });
+  return out;
+}
+
+function compileRoute(raw, index, effects, problems) {
   const where = `$.routes[${index}]`;
   const r = dataFields(raw, ROUTE_KEYS);
   if (r === null) {
@@ -88,6 +122,10 @@ function compileRoute(raw, index, problems) {
   if (act === null) problems.push(`${where}.action: invalid_action`);
   else if (act[1] !== r.application) problems.push(`${where}.action: application_mismatch`);
 
+  const effect = effects?.get(r.action);
+  if (effect === undefined) problems.push(`${where}.action: missing_effect`);
+  else if (METHOD_EFFECT[r.method] !== undefined && METHOD_EFFECT[r.method] !== effect) problems.push(`${where}.method: method_effect_mismatch`);
+
   if (problems.length > 0 || segments === null) return null;
   return Object.freeze({
     method: r.method,
@@ -96,6 +134,7 @@ function compileRoute(raw, index, problems) {
     application: r.application,
     resource: r.resource,
     action: r.action,
+    effect,
   });
 }
 
@@ -109,17 +148,18 @@ function overlaps(a, b) {
 // A table with any problem is refused whole.
 export function compileRoutes(table) {
   const problems = [];
-  const root = dataFields(table, ['routes', 'schema']);
+  const root = dataFields(table, ['effects', 'routes', 'schema']);
   if (root === null) return Object.freeze({ ok: false, problems: Object.freeze(['$: invalid_table']) });
   if (root.schema !== ROUTES_SCHEMA) problems.push('$.schema: unsupported_schema');
   if (!Array.isArray(root.routes) || root.routes.length === 0 || root.routes.length > MAX_ROUTES) {
     problems.push('$.routes: invalid_list');
     return Object.freeze({ ok: false, problems: Object.freeze(problems) });
   }
+  const effects = compileEffects(root.effects, problems);
   const compiled = [];
   root.routes.forEach((raw, i) => {
     const local = [];
-    const route = compileRoute(raw, i, local);
+    const route = compileRoute(raw, i, effects, local);
     problems.push(...local);
     if (route !== null) compiled.push(route);
   });
@@ -188,7 +228,7 @@ export function matchRoute(routes, method, rawPath) {
     const resourceId = id === null ? route.resource : route.resource.replace(PARAM, id);
     return Object.freeze({
       result: MATCH.MATCHED,
-      route: Object.freeze({ application: route.application, resourceId, action: route.action, path: route.path }),
+      route: Object.freeze({ application: route.application, resourceId, action: route.action, effect: route.effect, path: route.path }),
     });
   }
   return Object.freeze({ result: pathMatched ? MATCH.METHOD_NOT_ALLOWED : MATCH.NOT_FOUND });

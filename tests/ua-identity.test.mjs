@@ -100,7 +100,7 @@ test('[unit] valid session + grant → ALLOW, Principal built by the gate', asyn
   assert.equal(res.outcome, 'allow');
   assert.equal(res.reason, R.ALLOWED);
   assert.equal(res.principalId, ALICE);
-  assert.deepEqual(res.route, { application: 'minecraft', resourceId: 'minecraft:server/main', action: 'minecraft.server.start', path: '/apps/minecraft/servers/:id/start' });
+  assert.deepEqual(res.route, { application: 'minecraft', resourceId: 'minecraft:server/main', action: 'minecraft.server.start', effect: 'write', path: '/apps/minecraft/servers/:id/start' });
   assert.equal(res.decision.decision, 'ALLOW');
   assert.deepEqual([...res.decision.matchedGrants], ['g-001']);
   assert.deepEqual(verifier.calls, ['test-token-alice']);
@@ -444,6 +444,9 @@ test('[unit] reference PermissionStore: CAS, whole-document validation, copies',
 
 // ------------------------------------------------------------- module parts
 
+// A ua.routes/2 table over the fixture's effects list.
+const table = (routes, effects = ROUTES.effects) => ({ schema: 'ua.routes/2', effects, routes });
+
 test('[unit] routes: a table that could misroute is refused whole', () => {
   const base = ROUTES.routes[0];
   const bad = [
@@ -467,21 +470,138 @@ test('[unit] routes: a table that could misroute is refused whole', () => {
     [base, { ...base, path: '/apps/minecraft/:id/main/status' }],
   ];
   for (const routes of bad) {
-    const r = compileRoutes({ schema: 'ua.routes/1', routes });
+    const r = compileRoutes(table(routes));
     assert.equal(r.ok, false, JSON.stringify(routes));
     assert.ok(r.problems.length > 0);
   }
-  for (const table of [null, [], { routes: [base] }, { schema: 'ua.routes/2', routes: [base] }, { schema: 'ua.routes/1', routes: [] }, { schema: 'ua.routes/1', routes: [base], x: 1 }]) {
-    assert.equal(compileRoutes(table).ok, false);
+  for (const t of [null, [], { routes: [base] }, { schema: 'ua.routes/1', effects: ROUTES.effects, routes: [base] }, table([]), { ...table([base]), x: 1 }]) {
+    assert.equal(compileRoutes(t).ok, false);
   }
   // Same path, different methods is allowed; a fixed resource without :id is allowed.
-  const ok = compileRoutes({
-    schema: 'ua.routes/1',
-    routes: [base, { ...base, method: 'HEAD' }, { ...base, path: '/apps/minecraft/main/status', resource: 'minecraft:server/main' }],
-  });
+  const ok = compileRoutes(table([base, { ...base, method: 'HEAD' }, { ...base, path: '/apps/minecraft/main/status', resource: 'minecraft:server/main' }]));
   assert.equal(ok.ok, true);
   assert.ok(Object.isFrozen(ok.routes) && Object.isFrozen(ok.routes[0]));
-  assert.throws(() => createIdentityGate({ sessionVerifier: fakeVerifier(), permissionStore: createMemoryPermissionStore(policy()), routes: { schema: 'ua.routes/1', routes: bad[0] }, expectedOrigin: ORIGIN }), /routes/);
+  assert.throws(() => createIdentityGate({ sessionVerifier: fakeVerifier(), permissionStore: createMemoryPermissionStore(policy()), routes: table(bad[0]), expectedOrigin: ORIGIN }), /routes/);
+});
+
+// --------------------------------------------- UA2a-F01: read/write effect
+// Up to dffd33d a table with GET → minecraft.server.start compiled, and the
+// gate then skipped its origin check because GET is a safe method. The
+// effect now comes only from the table's own effects list.
+
+const STATUS_ROUTE = ROUTES.routes[0]; // GET → minecraft.server.status (read)
+const START_ROUTE = ROUTES.routes[1]; // POST → minecraft.server.start (write)
+const problemsOf = (t) => {
+  const r = compileRoutes(t);
+  return r.ok ? null : [...r.problems];
+};
+
+test('[unit] F01 GET + READ, HEAD + READ and POST + WRITE compile, with the effect on each route', () => {
+  const r = compileRoutes(table([STATUS_ROUTE, { ...STATUS_ROUTE, method: 'HEAD' }, START_ROUTE]));
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.routes.map((x) => [x.method, x.effect]), [['GET', 'read'], ['HEAD', 'read'], ['POST', 'write']]);
+  assert.equal(compileRoutes(ROUTES).ok, true);
+});
+
+test('[unit] F01 GET + WRITE and HEAD + WRITE are refused whole', () => {
+  const getStart = { ...START_ROUTE, method: 'GET' };
+  const headStart = { ...START_ROUTE, method: 'HEAD' };
+  // The pre-F01 attack: a read path pointed at a write action.
+  const readPathWrite = { ...STATUS_ROUTE, action: 'minecraft.server.start' };
+  for (const bad of [getStart, headStart, readPathWrite]) {
+    const problems = problemsOf(table([bad]));
+    assert.ok(problems, JSON.stringify(bad));
+    assert.ok(problems.some((p) => p.endsWith('method_effect_mismatch')), problems.join());
+    // One bad route refuses the table even beside good ones.
+    const others = ROUTES.routes.filter((x) => x.path !== bad.path || x.method !== bad.method);
+    assert.ok(problemsOf(table([...others, bad])));
+  }
+  assert.throws(() => createIdentityGate({ sessionVerifier: fakeVerifier(), permissionStore: createMemoryPermissionStore(policy()), routes: table([getStart]), expectedOrigin: ORIGIN }), /routes/);
+});
+
+test('[unit] F01 POST + READ is refused: each method carries exactly one effect', () => {
+  const postStatus = { ...STATUS_ROUTE, method: 'POST' };
+  assert.ok(problemsOf(table([postStatus])).some((p) => p.endsWith('method_effect_mismatch')));
+});
+
+test('[unit] F01 missing effect classification is refused', () => {
+  const withoutStart = ROUTES.effects.filter((e) => e.action !== 'minecraft.server.start');
+  assert.ok(problemsOf(table([START_ROUTE], withoutStart)).some((p) => p.endsWith('missing_effect')));
+  // No effects list, an empty one, or a ua.routes/1 table.
+  assert.ok(problemsOf({ schema: 'ua.routes/2', routes: [STATUS_ROUTE] }));
+  assert.ok(problemsOf(table([STATUS_ROUTE], [])));
+  assert.ok(problemsOf({ schema: 'ua.routes/1', routes: [STATUS_ROUTE] }));
+  // The effect is never derived from the action name: 'atlas.site.read' is
+  // unclassified here and is refused despite its name.
+  assert.ok(problemsOf(table([ROUTES.routes[3]], [{ action: 'minecraft.server.status', effect: 'read' }])).some((p) => p.endsWith('missing_effect')));
+});
+
+test('[unit] F01 conflicting, duplicate or malformed classification is refused', () => {
+  const conflicting = [...ROUTES.effects, { action: 'minecraft.server.start', effect: 'read' }];
+  assert.ok(problemsOf(table(ROUTES.routes, conflicting)).some((p) => p.endsWith('conflicting_effect')));
+  const conflictingFirst = [{ action: 'minecraft.server.start', effect: 'read' }, ...ROUTES.effects];
+  assert.ok(problemsOf(table(ROUTES.routes, conflictingFirst)).some((p) => p.endsWith('conflicting_effect')));
+  const duplicate = [...ROUTES.effects, { action: 'minecraft.server.status', effect: 'read' }];
+  assert.ok(problemsOf(table(ROUTES.routes, duplicate)).some((p) => p.endsWith('duplicate_effect')));
+  const malformed = [
+    [{ action: 'minecraft.server.status', effect: 'READ' }],
+    [{ action: 'minecraft.server.status', effect: 'admin' }],
+    [{ action: 'minecraft.server.status' }],
+    [{ action: 'minecraft.server.status', effect: 'read', extra: 1 }],
+    [{ action: 'Minecraft.Server.Status', effect: 'read' }],
+    [Object.defineProperty({ action: 'minecraft.server.status' }, 'effect', { get: () => 'read', enumerable: true })],
+    [null],
+    { 'minecraft.server.status': 'read' },
+  ];
+  for (const effects of malformed) assert.ok(problemsOf(table([STATUS_ROUTE], effects)), JSON.stringify(effects));
+  // An effect outside read/write is refused as such, even for an action no
+  // route uses: the classification is validated whole, not only where used.
+  for (const effect of ['admin', 'READ', 'none', '']) {
+    const extra = [...ROUTES.effects, { action: 'minecraft.world.reset', effect }];
+    const problems = problemsOf(table(ROUTES.routes, extra));
+    assert.ok(problems?.some((p) => p.endsWith('invalid_effect')), `${effect}: ${problems}`);
+  }
+  // The classification list is bounded: 256 entries compile, 257 do not.
+  const filler = (n) => Array.from({ length: n }, (_, i) => ({ action: `minecraft.filler.a${i}`, effect: 'read' }));
+  assert.equal(compileRoutes(table(ROUTES.routes, [...ROUTES.effects, ...filler(256 - ROUTES.effects.length)])).ok, true);
+  assert.ok(problemsOf(table(ROUTES.routes, [...ROUTES.effects, ...filler(257 - ROUTES.effects.length)])).includes('$.effects: invalid_list'));
+});
+
+test('[unit] F01 no capability escalation: the request cannot supply or change the effect', async () => {
+  const { gate, counter } = setup();
+  const forged = { 'x-ua-effect': 'read', 'x-http-method-override': 'GET', 'x-ua-action': 'minecraft.server.status' };
+  for (const method of ['GET', 'HEAD']) {
+    const res = await gate.authorizeRequest(request(method, `${START}?effect=read`, { token: 'test-token-alice', headers: forged }));
+    assert.equal(res.outcome, 'deny');
+    assert.equal(res.reason, R.METHOD_NOT_ALLOWED);
+    assert.equal(res.decision, undefined);
+  }
+  assert.equal(counter.snapshots, 0, 'a write action is never authorized through GET or HEAD');
+  // A read classification grants nothing: Dave has no grant and stays denied.
+  const dave = await gate.authorizeRequest(request('GET', STATUS, { token: 'test-token-dave', headers: { 'x-ua-effect': 'read' } }));
+  assert.equal(dave.decision.reason, 'no_grant');
+  // A write route still needs the configured origin.
+  const cross = await gate.authorizeRequest(request('POST', START, { token: 'test-token-alice', origin: 'https://evil.example.test', headers: { 'x-ua-effect': 'read' } }));
+  assert.equal(cross.reason, R.CROSS_ORIGIN);
+  for (const r of compileRoutes(ROUTES).routes) assert.equal(r.effect, r.method === 'POST' ? 'write' : 'read', r.path);
+});
+
+test('[unit] F01 existing route authorization is unchanged', async () => {
+  const { gate } = setup();
+  const cases = [
+    ['POST', START, 'test-token-alice', 'allow', null],
+    ['GET', STATUS, 'test-token-bob', 'allow', null],
+    ['POST', START, 'test-token-bob', 'deny', 'no_grant'],
+    ['GET', STATUS, 'test-token-dave', 'deny', 'no_grant'],
+    ['GET', '/apps/atlas/sites/main', 'test-token-alice', 'deny', 'no_grant'],
+    ['GET', '/apps/sandbox/boxes/one/open', 'test-token-alice', 'deny', 'application_disabled'],
+  ];
+  for (const [method, p, token, outcome, reason] of cases) {
+    const res = await gate.authorizeRequest(request(method, p, { token }));
+    assert.equal(res.outcome, outcome, `${method} ${p}`);
+    if (reason) assert.equal(res.decision.reason, reason);
+    assert.equal(res.route.effect, method === 'POST' ? 'write' : 'read');
+  }
 });
 
 test('[unit] routes: protected prefix and matching', () => {
