@@ -144,9 +144,17 @@ test('P2.5-S0.1 validation 10. the root (production) configuration is unchanged 
   }
 });
 
-test('P2.5-S0.1 no public URLs, no deploy target and no secrets in any staging section', () => {
+test('P2.5-S0.4 workers.dev is enabled only in staging; the root (production) config stays closed', () => {
+  for (const [file, { config }, env] of [['wrangler.v2.jsonc', gateway, gatewayStaging], ['wrangler.admin.jsonc', admin, adminStaging]]) {
+    assert.equal(env.workers_dev, true, `${file}: staging answers on workers.dev`);
+    assert.equal(config.workers_dev, false, `${file}: root keeps workers.dev off`);
+    assert.equal(env.preview_urls, false, `${file}: staging Version/Preview URLs off`);
+    assert.equal(config.preview_urls, false, `${file}: root Version/Preview URLs off`);
+  }
+});
+
+test('P2.5-S0.1 no deploy target and no secrets in any staging section; Version URLs off', () => {
   for (const [file, env] of [['wrangler.v2.jsonc', gatewayStaging], ['wrangler.admin.jsonc', adminStaging]]) {
-    assert.equal(env.workers_dev, false, `${file}: workers.dev off`);
     assert.equal(env.preview_urls, false, `${file}: Version/Preview URLs off`);
     for (const key of DEPLOY_TARGET_KEYS) assert.ok(!(key in env), `${file}: no ${key} yet`);
     const serialised = JSON.stringify(env);

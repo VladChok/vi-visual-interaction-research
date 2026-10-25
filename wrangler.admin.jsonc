@@ -47,20 +47,28 @@
     { "name": "ADMIN_MUTATION_RATE_LIMITER", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } }
   ],
   // P2.5-S0.1 — isolated Cloudflare staging, selected only with
-  // `--env staging`. Prepared, not deployed: no account_id, no routes yet.
+  // `--env staging` and deployed only through scripts/deploy-staging.mjs
+  // (P2.5-S0.4). Prepared, not deployed: no account_id, no routes, no Custom
+  // Domain. Once deployed it answers only on
+  // vi-atlas-access-admin-staging.<subdomain>.workers.dev, which must sit
+  // behind a self-hosted Cloudflare Access application with a single Service
+  // Auth policy (see docs/private-access-v2.md, "P2.5-S0.4").
   // `main`, `compatibility_date` and `exports` (the AccessRegistry SQLite
   // class) are inherited; bindings, vars and ratelimits are not inherited
   // by Wrangler environments and are therefore restated in full.
   //
   // ADMIN_ACCESS_TEAM_DOMAIN, ADMIN_ACCESS_AUD and
-  // ADMIN_ACCESS_SERVICE_CLIENT_ID are left unset until the staging Access
-  // application and service token exist; until then cloudflare-access mode
+  // ADMIN_ACCESS_SERVICE_CLIENT_ID are set as Worker secrets once the staging
+  // Access application and service token exist — never written here, and the
+  // deploy guard refuses them as vars; until then cloudflare-access mode
   // fails closed. RATE_LIMIT_IP_SALT is a secret and never written here;
   // ADMIN_DEV_TOKEN is never set for staging.
   "env": {
     "staging": {
       "name": "vi-atlas-access-admin-staging",
-      "workers_dev": false,
+      // Staging only (P2.5-S0.4): the domainless entry point, never without
+      // the Access application in front of it.
+      "workers_dev": true,
       "preview_urls": false,
       "durable_objects": {
         "bindings": [

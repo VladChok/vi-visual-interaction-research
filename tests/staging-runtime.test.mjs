@@ -109,6 +109,32 @@ test('P2.5-S0.1 runtime: with no secrets every path fails closed — no Atlas as
   assert.equal(adminRes.status, 503, 'Admin API closed');
 });
 
+test('P2.5-S0.4 runtime bootstrap: before any secret, /login stays public, nothing private is served, and no Admin mutation runs', async () => {
+  const server = await stagingServer();
+  const gateway = server.getWorker(GATEWAY_WORKER);
+  const admin = server.getWorker(ADMIN_WORKER);
+
+  const loginPage = await gateway.fetch(ATLAS + '/login', { redirect: 'manual', headers: { accept: 'text/html' } });
+  assert.equal(loginPage.status, 200, 'GET /login is public by design');
+  assert.match(loginPage.headers.get('content-type'), /^text\/html/);
+  assert.match(await loginPage.text(), /<form/i);
+  assert.deepEqual(loginPage.headers.getSetCookie(), [], 'no cookie from the login page');
+
+  const jwt = { 'cf-access-jwt-assertion': 'eyJhbGciOiJSUzI1NiJ9.eyJ0eXBlIjoiYXBwIn0.c2ln', ...IP };
+  const mutations = [
+    ['POST', '/admin/users', { label: 'stg-bootstrap' }],
+    ['POST', '/admin/recovery/reconcile', {}],
+    ['POST', '/admin/users/' + newUserId() + '/replace-key', { expectedKeyVersion: 1 }],
+  ];
+  for (const [method, p, body] of mutations) {
+    const res = await admin.fetch(ADMIN + p, { method, headers: { ...jwt, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal(res.status, 503, `${method} ${p} refused without Access config`);
+  }
+  assert.equal((await admin.fetch(ADMIN + '/admin/recovery', { headers: jwt })).status, 503);
+  assert.deepEqual(await admin.listDurableObjectIds('ACCESS_REGISTRY'), [], 'the registry was never touched');
+  assert.deepEqual(await gateway.listDurableObjectIds('ACCESS_USER'), [], 'no user object, no key');
+});
+
 test('P2.5-S0.1 runtime: staging Admin refuses dev-token even when it is injected; missing Access vars fail closed', async () => {
   const devToken = secret();
   const server = await stagingServer({

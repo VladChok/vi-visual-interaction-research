@@ -310,7 +310,7 @@ Both Wrangler configs gained an `env.staging` section, selected only with `--env
 | Service token | one staging token for the Manager, short duration | separate from production | not created |
 | Custom Domains | `atlas-staging.<owner-domain>`, `admin-staging.<owner-domain>` (templates only) | separate hostnames | not in config: the OWNER has not chosen a domain |
 
-Staging vars (explicit, non-secret): gateway `GATEWAY_ENV=production`, `GATEWAY_RATE_LIMIT_MODE=enforced`; Admin `ADMIN_ENV=production`, `ADMIN_AUTH_MODE=cloudflare-access`, `ADMIN_RATE_LIMIT_MODE=enforced`. Staging therefore runs the production guards, and `dev-token` is refused even if injected. `workers_dev` and `preview_urls` are `false` in both sections. Version URLs are not generated for Workers that implement a Durable Object anyway, so the only future way in is a Custom Domain.
+Staging vars (explicit, non-secret): gateway `GATEWAY_ENV=production`, `GATEWAY_RATE_LIMIT_MODE=enforced`; Admin `ADMIN_ENV=production`, `ADMIN_AUTH_MODE=cloudflare-access`, `ADMIN_RATE_LIMIT_MODE=enforced`. Staging therefore runs the production guards, and `dev-token` is refused even if injected. In S0.1 `workers_dev` and `preview_urls` were `false` in both sections, which left a Custom Domain as the only future way in. **Superseded by P2.5-S0.4:** staging now uses `workers_dev: true` and no domain, while `preview_urls` stays `false`. Version URLs are not generated for Workers that implement a Durable Object anyway. The Custom Domain hostnames and steps below remain the later path, for production or for when a domain exists.
 
 Wrangler environments do **not** inherit bindings, vars, ratelimits or secrets. That is why every binding is restated and why no secret is assumed to carry over from anywhere.
 
@@ -343,7 +343,7 @@ While any secret is absent, staging fails closed:
 
 `.gitignore` covers `.env`, `.env.*`, `.dev.vars`, `.dev.vars.*` and `.wrangler/`, while `*.example` templates of those files stay committable.
 
-### Hostnames (templates only)
+### Hostnames (templates only; Custom Domain path, not used by S0.4 staging)
 
 Only the templates `atlas-staging.<owner-domain>` and `admin-staging.<owner-domain>` exist. No domain is written into the Wrangler configs, and no DNS record or Custom Domain was created. Once the OWNER chooses a domain, connect them in this order:
 
@@ -419,6 +419,198 @@ The Cloudflare account, plan, domain/zone, Zero Trust organisation, existing res
   - `ROUTING_SECRET` is the gateway's only;
   - the Admin binding writes into the staging gateway's `AccessUser` namespace;
   - assets open only with a session.
+
+## P2.5-S0.4 — Domainless staging on workers.dev + deploy guard (local only, not deployed)
+
+Staging now answers on workers.dev, because the OWNER has no Cloudflare zone yet. Only `env.staging` changed: `workers_dev: true`, `preview_urls: false`. The root (production) configuration keeps `workers_dev: false`, no routes and no vars. No hostname, route or Custom Domain was added. Nothing was deployed. No Cloudflare, Zero Trust, billing or DNS change was made, and no secret was set.
+
+### LOCAL READY vs CLOUD VERIFIED
+
+| Item | LOCAL READY | CLOUD VERIFIED |
+|---|---|---|
+| `env.staging` with workers.dev on, Version URLs off, root closed | yes (config + `tests/staging-config.test.mjs`) | no |
+| Deploy guard: preflight + dry-run for both Workers | yes (`scripts/deploy-staging.mjs`, `tests/deploy-guard.test.mjs`, local dry-runs PASS) | no |
+| Admin `ACCESS_USER` → staging gateway only, own DO storage | yes (local runtime) | no: cross-script binding on Cloudflare not yet seen |
+| Bootstrap states without secrets fail closed | yes (local runtime) | no |
+| Access application + Service Auth in front of the Admin | documented only | no: not created |
+| Service-token JWT claims as `auth.mjs` expects (`type: app`, `common_name`, `sub: ""`) | unit-tested against Cloudflare's documented profile | no: first live check in S2 |
+| Rate Limiting binding on Workers Free | emulated locally | no: plan availability not documented |
+
+### Hostnames
+
+| Worker | Hostname | In front of it |
+|---|---|---|
+| Gateway | `vi-atlas-access-v2-staging.<subdomain>.workers.dev` | nothing: public `/login`, everything else behind a DO-checked session |
+| Admin | `vi-atlas-access-admin-staging.<subdomain>.workers.dev` | a self-hosted Cloudflare Access application with a single Service Auth policy |
+
+`<subdomain>` is the account's workers.dev subdomain, chosen by the OWNER. It is public, so it should be neutral. workers.dev is on the Public Suffix List, so sibling `*.workers.dev` sites are separate sites and cannot set our `__Host-` cookies.
+
+### Deploy guard (`scripts/deploy-staging.mjs`)
+
+```
+node scripts/deploy-staging.mjs <gateway|admin>              # preflight only   (npm run staging:preflight: both)
+node scripts/deploy-staging.mjs <gateway|admin> --dry-run    # + local `wrangler deploy --dry-run` (npm run staging:dry-run: both)
+node scripts/deploy-staging.mjs <gateway|admin> --deploy --confirm=<exact staging worker name>
+```
+
+**Arguments.** No other argument is accepted, and nothing is passed through to Wrangler. The only Wrangler commands it ever runs are `deploy --config <file> --env staging`, with or without `--dry-run --outdir <tmp>`. It runs them with `CLOUDFLARE_ENV=staging`, as an extra layer that never replaces the checks.
+
+**Preflight.** It reads the raw file **and** Wrangler's own resolved `--env staging` view, and STOPs on any of these:
+
+- an environment other than `staging`, or `CLOUDFLARE_ENV` set to anything else;
+- a missing `env.staging`, which would mean the root (production) config;
+- a Worker name other than the exact `*-staging` name, or a production name;
+- `workers_dev` not `true`, or `preview_urls` not `false`;
+- any route or Custom Domain, in staging or inherited from the root;
+- DO bindings other than the isolated set, a `script_name` pointing at production, or a legacy `environment` field;
+- rate limiters other than namespaces 2001 / 2002 / 2003 with the production limits;
+- production-guard vars missing or wrong, or `ADMIN_AUTH_MODE` not `cloudflare-access`;
+- any dev-token configuration, any secret or Access identifier written as a var, or any unexpected var;
+- assets not `.site-dist` behind `run_worker_first: true` (gateway), or any assets (admin);
+- any other binding kind, queue or cron.
+
+**`--deploy`.** It also needs the exact staging Worker name in `--confirm`. It runs the dry-run first, which must show for example `env.ACCESS_USER (AccessUser, defined in vi-atlas-access-v2-staging)`, and only then deploys. There is deliberately no npm script for `--deploy`, and the guard never reads, sets or prints a secret.
+
+### Zero Trust onboarding (OWNER, before any deploy)
+
+1. Zero Trust → choose a team name. The team domain is `<team>.cloudflareaccess.com`, which is public in the JWT issuer and the JWKS URL, so the name should be neutral.
+2. Choose the **Free** plan. Cloudflare requires a payment method even for Free ("you will not be charged"), and only the OWNER enters billing data.
+3. Check Access settings → **Strict service token authentication**. Organisations created on or after 2026-10-05 have it on, and it cannot be turned off. With it, service-token requests are authorised only by Service Auth policies, failures are `401`/`403` (never a login redirect), and no `CF_Authorization` cookie is issued. The Manager sends the `CF-Access-Client-*` headers on every call, so this is compatible.
+
+### Access application + Service Auth (OWNER; not created)
+
+- **Service token:** one, staging only, with a short duration (30 days recommended). The Client Secret is shown once and goes straight into the Manager's secret file or a password manager.
+- **Access application:** a **self-hosted application** with the domain `vi-atlas-access-admin-staging.<subdomain>.workers.dev`. A hostname application is the documented path that injects `Cf-Access-Jwt-Assertion`, which `auth.mjs` verifies.
+- **Policy:** exactly one, action **Service Auth**, include = that service token only. **No Allow policy** of any kind: no emails, no "everyone", no bypass.
+- **AUD:** the application's own AUD tag, separate from any future production application.
+- **Gateway:** never put behind Access. `/login` must stay public. Do not enable the account-wide "Protect all Workers".
+- **JWT check in the Admin Worker:** unchanged from P2.4-B2 / P2.4-C:
+  - RS256 against the team JWKS, `iss`/`aud`/`exp`/`iat` checked;
+  - `type: app`, `common_name` = Client ID, `sub: ""`, no `email`.
+
+  Even with no Access application in front, nothing but a JWT signed by the team's Access keys for this AUD and this service token is accepted.
+
+### Deployment and secrets order (future S1; not executed)
+
+`secrets.required` is **not** used. With it, `wrangler deploy` fails while a listed secret is missing on the Worker. On the first deploy that is always the case, and the only ways around it are worse:
+
+- a secrets file on disk;
+- `wrangler secret put` on a Worker that does not exist yet, which creates it outside the guard.
+
+Instead the first deploy goes out without secrets, where every path fails closed (verified locally, see below). Secrets are then added as new versions. `secrets.required` can be added later as a regression guard, once every secret exists.
+
+1. **OWNER:** Zero Trust onboarding and the workers.dev subdomain. The hostnames above are now known.
+2. **OWNER:** create the staging service token and the Access application + Service Auth policy for the Admin hostname, **before the Admin Worker exists**. If the dashboard insists on an existing Worker, swap with step 6: until step 7 the Admin answers `503` to everything.
+3. `npm run staging:dry-run` → PASS for both.
+4. **Gateway first:** `node scripts/deploy-staging.mjs gateway --deploy --confirm=vi-atlas-access-v2-staging`. The Admin's `ACCESS_USER` binding needs the staging gateway and its `AccessUser` class to exist.
+5. **Gateway secrets**, typed by the OWNER into the prompt:
+   - `npx wrangler versions secret put ROUTING_SECRET --config wrangler.v2.jsonc --env staging`
+   - the same for `RATE_LIMIT_IP_SALT`
+   - then `npx wrangler versions deploy --config wrangler.v2.jsonc --env staging`
+6. **Admin:** `node scripts/deploy-staging.mjs admin --deploy --confirm=vi-atlas-access-admin-staging`.
+7. **Admin secrets**, as one version:
+   - `RATE_LIMIT_IP_SALT`, `ADMIN_ACCESS_TEAM_DOMAIN`, `ADMIN_ACCESS_AUD`, `ADMIN_ACCESS_SERVICE_CLIENT_ID` via `versions secret put … --config wrangler.admin.jsonc --env staging`;
+   - then one `versions deploy`.
+
+   The Access identifiers are secrets, not committed vars, and the guard refuses them as vars.
+8. **Manager** on the OWNER's machine:
+   - `MANAGER_BACKEND=access`;
+   - `MANAGER_ADMIN_URL=https://vi-atlas-access-admin-staging.<subdomain>.workers.dev`;
+   - Client ID / Client Secret files outside the repo.
+9. **S2 live security tests** before any test user is created.
+
+Never run plain `wrangler deploy` or `wrangler secret put` (it deploys immediately) for this project. Every Wrangler command carries `--config <file> --env staging`.
+
+Staging secrets, names only:
+
+| Worker | Secret |
+|---|---|
+| gateway | `ROUTING_SECRET` |
+| gateway | `RATE_LIMIT_IP_SALT` |
+| admin | `RATE_LIMIT_IP_SALT` |
+| admin | `ADMIN_ACCESS_TEAM_DOMAIN` |
+| admin | `ADMIN_ACCESS_AUD` |
+| admin | `ADMIN_ACCESS_SERVICE_CLIENT_ID` |
+| Manager (local files) | Access Client ID |
+| Manager (local files) | Access Client Secret |
+
+No file template is provided on purpose: these values are typed into prompts or stored in the Manager's own files, never in a file next to the config.
+
+### Bootstrap states (verified locally, `tests/staging-runtime.test.mjs`)
+
+| State | Gateway | Admin |
+|---|---|---|
+| Deployed, no secrets | `GET /login` → `200` (public, no cookie); every private asset → `503`; login → `503`; no user object, no key | every request, including `POST /admin/users`, recovery and replace-key → `503`; registry never touched |
+| dev-token injected | — | `503`: `ADMIN_ENV=production` forbids it |
+| Admin has `ROUTING_SECRET`, gateway does not | — | cannot mint a key: `AccessUser` runs in the gateway's env |
+| Gateway secrets set | Admin-created user lives in the staging gateway's namespace; assets only with a session | — |
+
+### Live security tests (S2, staging only)
+
+- **Admin:**
+  - no token, a wrong or expired token, or a forged `Cf-Access-Jwt-Assertion` sent around Access → refused;
+  - a valid service token → `200` from the Admin API;
+  - an identity-login attempt → refused.
+- **Gateway:**
+  - `/login` → `200`; assets without a session → denied;
+  - wrong keys → `429` after the limit;
+  - a revoked or expired key, replace-key CAS, reset device, idle/absolute TTL → as in the local tests.
+- **Isolation:**
+  - the Admin creates a user only in the staging gateway's `AccessUser`;
+  - staging keys are useless anywhere else;
+  - no production Worker exists.
+- **Logs:** Workers Logs contain no key, session, cookie, salt or Client Secret.
+
+### STOP and rollback
+
+**STOP:**
+
+- the guard reports STOP;
+- the dry-run does not show the staging `ACCESS_USER` origin;
+- Wrangler proposes a name without `-staging`;
+- the Admin answers anything but an Access refusal without a valid service token;
+- private assets are served without a session;
+- no Access application or Service Auth policy is in front of the Admin;
+- any production Worker appears;
+- a secret shows up in output, logs or git;
+- an unexpected billing change appears.
+
+**Rollback:**
+
+- **Code and config:** `wrangler rollback` / `wrangler versions deploy`, always with `--config <file> --env staging`. **This does not roll back Durable Object state.**
+- **Immediate closure:** revoke the service token, or block in its Access policy; rotate the gateway `ROUTING_SECRET`, which invalidates every staging key and session.
+- **Last resort:** set `workers_dev` back to `false` and redeploy through the guard. The guard would refuse that config as it stands, so this is a deliberate, reviewed change.
+- **Removal:** deleting the `*-staging` Workers destroys their DO data, and is an OWNER decision only.
+
+### Remaining risks (open after S0.4)
+
+S0.4 is not authorisation for S1.
+
+- **Zero Trust onboarding incomplete:** no team, no plan, no strict-service-token confirmation yet.
+- **Cloudflare staging not deployed:** no Worker, DO namespace or workers.dev subdomain exists.
+- **Access Service Auth not live-tested:**
+  - no Access application or service token exists;
+  - the JWT claims on workers.dev are unverified.
+- **Rate Limiting on Workers Free not live-tested:** availability on the plan is not documented.
+- **Cross-script DO binding not live-tested:** the staging Admin → staging gateway `AccessUser` binding is proven only in the local runtime.
+- **Commands outside the deploy guard:** `wrangler versions secret put` and `wrangler versions deploy` run outside it. Each one must carry `--config <file> --env staging` by hand, and plain `wrangler secret put` is never used.
+- **Rollback does not revert Durable Object state.**
+
+### Tests
+
+- `tests/deploy-guard.test.mjs` (11):
+  - the real configs PASS;
+  - a wrong or production Worker name, a production `script_name` or legacy `environment`, missing DO bindings → STOP;
+  - an environment other than staging, including `CLOUDFLARE_ENV` → STOP;
+  - a missing or re-namespaced rate limiter → STOP;
+  - a staging, inherited or single route → STOP;
+  - the root config without `env.staging`, workers.dev off, Version URLs on → STOP;
+  - dev-token in any form, a secret or Access identifier as a var, a non-production `ADMIN_ENV` → STOP;
+  - assets not behind the Worker, an extra binding → STOP;
+  - strict CLI arguments and the exact Wrangler commands;
+  - the CLI exits non-zero before Wrangler ever starts.
+- `tests/staging-config.test.mjs` gained "workers.dev only in staging, root closed".
+- `tests/staging-runtime.test.mjs` gained the bootstrap-state test.
 
 ## QA status (Access Manager UI)
 

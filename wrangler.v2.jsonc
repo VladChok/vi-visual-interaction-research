@@ -44,9 +44,11 @@
     { "name": "LOGIN_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
   ],
   // P2.5-S0.1 — isolated Cloudflare staging, selected only with
-  // `--env staging`. Prepared, not deployed: still no account_id and no
-  // routes (the staging hostname waits for the OWNER's domain decision), so
-  // nothing here is reachable yet. `main`, `compatibility_date`, `assets`
+  // `--env staging` and deployed only through scripts/deploy-staging.mjs
+  // (P2.5-S0.4). Prepared, not deployed: no account_id, no routes, no Custom
+  // Domain. Once deployed it answers only on its workers.dev hostname
+  // (vi-atlas-access-v2-staging.<subdomain>.workers.dev); the root
+  // (production) config keeps workers_dev false. `main`, `compatibility_date`, `assets`
   // (run_worker_first) and `exports` (the AccessUser SQLite class) are
   // inherited; bindings, vars and ratelimits are not inherited by Wrangler
   // environments and are therefore restated in full. Secrets
@@ -56,7 +58,9 @@
       // A separate Worker, so AccessUser gets its own Durable Object
       // namespace: staging objects never share storage with production.
       "name": "vi-atlas-access-v2-staging",
-      "workers_dev": false,
+      // Staging only (P2.5-S0.4): the domainless entry point. Version URLs
+      // stay off (and are never generated for a Worker with a DO anyway).
+      "workers_dev": true,
       "preview_urls": false,
       "durable_objects": {
         "bindings": [{ "name": "ACCESS_USER", "class_name": "AccessUser" }]
