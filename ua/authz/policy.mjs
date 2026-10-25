@@ -2,9 +2,13 @@
 // returns either a usable CompiledPolicy or a complete refusal. A policy with
 // any problem is never partially applied.
 //
-// The returned policy is an opaque frozen handle. Its evaluated state (Maps
-// and Sets) lives in a module-private WeakMap, so nothing outside this module
-// can reach or change it, and a look-alike object is not a policy.
+// The returned policy is an opaque frozen handle. Its evaluated state lives
+// in a module-private WeakMap, so a look-alike object is not a policy.
+// policyState() is exported for authorize.mjs and grants.mjs, so anything
+// that imports it reaches that state too. Object.freeze does not stop a
+// Map's set() or a Set's add(), so every collection in the state is a frozen
+// read-only view over a Map or Set that only this module holds. The views
+// are built once per compile; evaluation copies nothing.
 
 import {
   UA_APPLICATION,
@@ -64,7 +68,36 @@ export function compilePolicy(raw) {
   return Object.freeze({ ok: true, policy });
 }
 
-// The evaluated state behind a handle from compilePolicy(), or null.
+// Read-only views. The underlying Map or Set is reachable only through the
+// closures, and a view has no method that changes it.
+function mapView(map) {
+  return Object.freeze({
+    has: (key) => map.has(key),
+    get: (key) => map.get(key),
+    size: map.size,
+  });
+}
+
+function setView(set) {
+  return Object.freeze({
+    has: (key) => set.has(key),
+    size: set.size,
+  });
+}
+
+function applicationView(enabled, resourceTypes, actions, roles) {
+  const roleViews = new Map();
+  for (const [roleId, granted] of roles) roleViews.set(roleId, setView(granted));
+  return Object.freeze({
+    enabled,
+    resourceTypes: setView(resourceTypes),
+    actions: mapView(actions),
+    roles: mapView(roleViews),
+  });
+}
+
+// The evaluated state behind a handle from compilePolicy(), or null. Every
+// collection in it is a read-only view; grants and grant lists are frozen.
 export function policyState(policy) {
   if (typeof policy !== 'object' || policy === null) return null;
   return compiled.get(policy) ?? null;
@@ -116,10 +149,10 @@ function compile(raw, problems) {
 
   return Object.freeze({
     policyVersion: root.policyVersion,
-    applications,
-    principals,
-    grantsById: grants.byId,
-    grantsByPrincipal: grants.byPrincipal,
+    applications: mapView(applications),
+    principals: mapView(principals),
+    grantsById: mapView(grants.byId),
+    grantsByPrincipal: mapView(grants.byPrincipal),
   });
 }
 
@@ -149,18 +182,18 @@ function compileApplications(value, problems) {
     const actions = compileActions(app.actions, appId, resourceTypes, `${path}.actions`, problems);
     actionCount += actions.size;
     const roles = compileRoles(app.roles, appId, actions, `${path}.roles`, problems);
-    out.set(appId, Object.freeze({ enabled: app.enabled === true, resourceTypes, actions, roles }));
+    out.set(appId, applicationView(app.enabled === true, resourceTypes, actions, roles));
   }
   if (actionCount > LIMITS.actions) problems.push('$.applications: too_many_actions');
 
   // The built-in application that guards grant changes. It cannot be
   // described, extended or replaced by a policy document.
-  out.set(UA_APPLICATION, Object.freeze({
-    enabled: true,
-    resourceTypes: new Set([UA_RESOURCE_TYPE]),
-    actions: new Map([[UA_GRANTS_WRITE, UA_RESOURCE_TYPE]]),
-    roles: new Map([[UA_GRANT_ADMIN_ROLE, new Set([UA_GRANTS_WRITE])]]),
-  }));
+  out.set(UA_APPLICATION, applicationView(
+    true,
+    new Set([UA_RESOURCE_TYPE]),
+    new Map([[UA_GRANTS_WRITE, UA_RESOURCE_TYPE]]),
+    new Map([[UA_GRANT_ADMIN_ROLE, new Set([UA_GRANTS_WRITE])]]),
+  ));
   return out;
 }
 
