@@ -7,3 +7,13 @@ Thumbs.db
 .local-dev/
 .wrangler/
 .dev.vars*
+# Local secret files (Wrangler reads .dev.vars or .env). Never committed.
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+# Safe templates without real values stay committable.
+!.env.example
+!.env.*.example
+!.dev.vars.example
+!.dev.vars.*.example

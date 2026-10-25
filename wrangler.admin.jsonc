@@ -45,5 +45,41 @@
   "ratelimits": [
     { "name": "ADMIN_AUTH_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } },
     { "name": "ADMIN_MUTATION_RATE_LIMITER", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } }
-  ]
+  ],
+  // P2.5-S0.1 — isolated Cloudflare staging, selected only with
+  // `--env staging`. Prepared, not deployed: no account_id, no routes yet.
+  // `main`, `compatibility_date` and `exports` (the AccessRegistry SQLite
+  // class) are inherited; bindings, vars and ratelimits are not inherited
+  // by Wrangler environments and are therefore restated in full.
+  //
+  // ADMIN_ACCESS_TEAM_DOMAIN, ADMIN_ACCESS_AUD and
+  // ADMIN_ACCESS_SERVICE_CLIENT_ID are left unset until the staging Access
+  // application and service token exist; until then cloudflare-access mode
+  // fails closed. RATE_LIMIT_IP_SALT is a secret and never written here;
+  // ADMIN_DEV_TOKEN is never set for staging.
+  "env": {
+    "staging": {
+      "name": "vi-atlas-access-admin-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "durable_objects": {
+        "bindings": [
+          { "name": "ACCESS_REGISTRY", "class_name": "AccessRegistry" },
+          // Critical: the STAGING gateway's AccessUser objects, never
+          // production's. The full Worker name is used, with no
+          // `environment` field (that is for legacy service environments).
+          { "name": "ACCESS_USER", "class_name": "AccessUser", "script_name": "vi-atlas-access-v2-staging" }
+        ]
+      },
+      "ratelimits": [
+        { "name": "ADMIN_AUTH_RATE_LIMITER", "namespace_id": "2002", "simple": { "limit": 30, "period": 60 } },
+        { "name": "ADMIN_MUTATION_RATE_LIMITER", "namespace_id": "2003", "simple": { "limit": 20, "period": 60 } }
+      ],
+      "vars": {
+        "ADMIN_ENV": "production",
+        "ADMIN_AUTH_MODE": "cloudflare-access",
+        "ADMIN_RATE_LIMIT_MODE": "enforced"
+      }
+    }
+  }
 }

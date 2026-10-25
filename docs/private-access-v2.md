@@ -291,6 +291,135 @@ Related fix: `AccessUser.init()` now also takes an exact `keyExpiresAt` (absolut
 
 Tests: `tests/access-v2-do.test.mjs` (exact deadline in SQLite across repeated replacements, unlimited stays unlimited, expired refused without side effects, concurrency, explicit TTL only shortens), `tests/access-v2-admin.test.mjs` (Admin API end to end incl. old key/session invalid and no secrets; local-mode Manager `409`), `tests/access-v2.test.mjs` (local store).
 
+## P2.5-S0.1 — Isolated staging configuration (local only, not deployed)
+
+Both Wrangler configs gained an `env.staging` section, selected only with `--env staging`. Nothing was deployed and no Cloudflare resource, DNS record, secret or credential exists. The root (production) configuration is unchanged. Runtime authentication logic is unchanged.
+
+### Staging resource map
+
+| Resource | Staging | Isolation from production | Status |
+|---|---|---|---|
+| Gateway Worker | `vi-atlas-access-v2-staging` (`wrangler.v2.jsonc` → `env.staging`) | separate Worker name | config ready, not deployed |
+| Admin Worker | `vi-atlas-access-admin-staging` (`wrangler.admin.jsonc` → `env.staging`) | separate Worker name | config ready, not deployed |
+| AccessUser DO (SQLite) | class owned by the staging gateway; `ACCESS_USER` binding restated in `env.staging` | own namespace, because it belongs to a different Worker | created on first deploy |
+| AccessRegistry DO (SQLite) | class owned by the staging Admin; `ACCESS_REGISTRY` restated | own namespace | created on first deploy |
+| Admin → AccessUser | `ACCESS_USER` with `script_name: "vi-atlas-access-v2-staging"`, no `environment` field | never the production gateway | config ready |
+| Rate Limiting | `LOGIN_RATE_LIMITER` 2001, `ADMIN_AUTH_RATE_LIMITER` 2002, `ADMIN_MUTATION_RATE_LIMITER` 2003; same limits as production (10/60, 30/60, 20/60) | a shared `namespace_id` would share counters across Workers | ids not yet checked against the account |
+| Static Assets | inherited `assets` (`.site-dist`, `ASSETS`, `run_worker_first: true`) | the Worker runs before every asset | config ready |
+| Cloudflare Access application | self-hosted app on `admin-staging.<owner-domain>`, single **Service Auth** policy, no human Allow policy | separate from any production app | not created |
+| Service token | one staging token for the Manager, short duration | separate from production | not created |
+| Custom Domains | `atlas-staging.<owner-domain>`, `admin-staging.<owner-domain>` (templates only) | separate hostnames | not in config: the OWNER has not chosen a domain |
+
+Staging vars (explicit, non-secret): gateway `GATEWAY_ENV=production`, `GATEWAY_RATE_LIMIT_MODE=enforced`; Admin `ADMIN_ENV=production`, `ADMIN_AUTH_MODE=cloudflare-access`, `ADMIN_RATE_LIMIT_MODE=enforced`. Staging therefore runs the production guards, and `dev-token` is refused even if injected. `workers_dev` and `preview_urls` are `false` in both sections. Version URLs are not generated for Workers that implement a Durable Object anyway, so the only future way in is a Custom Domain.
+
+Wrangler environments do **not** inherit bindings, vars, ratelimits or secrets. That is why every binding is restated and why no secret is assumed to carry over from anywhere.
+
+### Required secrets (names only)
+
+| Worker | Name | Kind | Notes |
+|---|---|---|---|
+| Gateway | `ROUTING_SECRET` | secret, ≥ 32 chars | HMAC routing tag of keys and sessions. Read by `doStore.mjs` and by `AccessUser` itself |
+| Gateway | `RATE_LIMIT_IP_SALT` | secret, ≥ 32 chars | salt for the login rate-limit key |
+| Admin | `RATE_LIMIT_IP_SALT` | secret, ≥ 32 chars | its own value, independent of the gateway's |
+| Admin | `ADMIN_ACCESS_TEAM_DOMAIN` | non-secret var | `<team>.cloudflareaccess.com`; left unset until known |
+| Admin | `ADMIN_ACCESS_AUD` | non-secret var | AUD tag of the staging Access application |
+| Admin | `ADMIN_ACCESS_SERVICE_CLIENT_ID` | non-secret var | Client ID of the staging service token |
+
+**The Admin Worker needs no `ROUTING_SECRET`.** A Durable Object always runs in the env of the Worker that defines its class. When the Admin calls `AccessUser` through its cross-script binding, the object reads the *staging gateway's* `ROUTING_SECRET`. A copy given to the Admin is never used. `tests/staging-runtime.test.mjs` proves both directions: an Admin-side copy cannot mint a key, and with the secret on the gateway alone the Admin creates a user whose object lives in the gateway's namespace.
+
+Never set for staging: `ADMIN_DEV_TOKEN`.
+
+Manager credentials (`MANAGER_BACKEND=access`, on the OWNER's machine only):
+
+- **Cloudflare Access Client ID** → file named by `MANAGER_ADMIN_CLIENT_ID_FILE`.
+- **Cloudflare Access Client Secret** → file named by `MANAGER_ADMIN_CLIENT_SECRET_FILE`. It is shown once by Cloudflare at creation and goes straight into a password manager or the file.
+
+Both files live outside the repo and never go into git, chat, CLI arguments or logs. `MANAGER_ADMIN_URL` is `https://admin-staging.<owner-domain>`.
+
+While any secret is absent, staging fails closed:
+
+- gateway: every Atlas path and asset → `503`, login → `503`, no cookie;
+- Admin: → `503` (missing salt or missing Access vars).
+
+`.gitignore` covers `.env`, `.env.*`, `.dev.vars`, `.dev.vars.*` and `.wrangler/`, while `*.example` templates of those files stay committable.
+
+### Hostnames (templates only)
+
+Only the templates `atlas-staging.<owner-domain>` and `admin-staging.<owner-domain>` exist. No domain is written into the Wrangler configs, and no DNS record or Custom Domain was created. Once the OWNER chooses a domain, connect them in this order:
+
+1. Confirm the zone is active in the same account and that neither hostname has an existing record or CNAME.
+2. Create the staging Access application for `admin-staging.<owner-domain>` with its Service Auth policy **before** the hostname answers. Record its AUD and the service token's Client ID.
+3. Add `routes: [{ "pattern": "<hostname>", "custom_domain": true }]` to each `env.staging`, in a reviewed commit. `tests/staging-config.test.mjs` currently asserts no routes, so update it deliberately.
+4. Attach `atlas-staging` to the gateway first, then `admin-staging` to the Admin, only after its Access application exists.
+
+### Deployment order (future, P2.5-S1 onward; not executed)
+
+1. **Cloudflare account inspection.** The OWNER confirms the account, 2FA, plan, zone, Zero Trust team domain, existing Workers with these names, free `namespace_id`s and billing alerts.
+2. **Isolated staging resources.** Every name and id ends in `-staging` or is in the 2001–2003 range; nothing is shared with production.
+3. **Access policy.** Create the staging Access application and Service Auth policy, plus the staging service token.
+4. **Worker configuration.** Commit the hostnames into `env.staging` and set the Access vars. `wrangler deploy --dry-run --env staging` must show the staging names and `ACCESS_USER (AccessUser, defined in vi-atlas-access-v2-staging)`.
+5. **Safe secrets configuration.** `wrangler secret put` creates **and deploys** a new version, and on a Worker that does not exist yet it offers to create one. So secrets go after the first deploy, with `--env staging`, typed by the OWNER into the prompt. Use `wrangler versions secret put` + `wrangler versions deploy` to stage without going live.
+6. **Deployment.** **Gateway first, then Admin.** The Admin's `ACCESS_USER` binding names `vi-atlas-access-v2-staging`, so that Worker and its `AccessUser` class must exist before the Admin is deployed. Before its secrets and hostname exist, the gateway is unreachable and fails closed.
+7. **Negative access tests (P2.5-S2).**
+   - Admin without, with a forged or with an expired token is refused by Access.
+   - A forged `Cf-Access-Jwt-Assertion` is refused.
+   - Rate limits return `429`.
+   - Atlas assets without a session are denied.
+   - Revoked or expired keys, replace-key CAS and TTLs behave as in local tests.
+   - Workers Logs contain no keys, sessions, cookies or Client Secret.
+
+### STOP conditions
+
+Stop and do not continue on any of these:
+
+- `script_name` other than `vi-atlas-access-v2-staging`, or any `-staging` name missing in a dry-run;
+- staging and production mixed: a shared Worker name, `namespace_id`, secret, Access application, service token or hostname;
+- a missing binding (`ACCESS_USER`, `ACCESS_REGISTRY`, `ASSETS`, any rate limiter);
+- an open Admin API: an answer other than an Access denial without a valid service token;
+- private Atlas assets served without a session;
+- no Cloudflare Access application or Service Auth policy in front of `admin-staging`;
+- an accidental production deploy. `wrangler deploy` without `--env staging` targets the production names `vi-atlas-access-v2` / `vi-atlas-access-admin`, so every command carries `--env staging`.
+
+### Rollback (described, not executed)
+
+- **Code/config:** `wrangler rollback --env staging` or `wrangler versions deploy` back to the previous version. **This does not roll back Durable Object state.** SQLite data and schema changes (for example registry v2) stay as they are, so schema changes must remain backward compatible.
+- **Immediate closure:**
+  - revoke the staging service token, or switch its Access policy to block everyone (Admin closed);
+  - detach the `atlas-staging` Custom Domain (Atlas unreachable);
+  - rotate the gateway's `ROUTING_SECRET`, which invalidates every staging key and session.
+- **Full removal:** delete the `*-staging` Workers. This destroys their Durable Object data and is an OWNER decision only.
+
+### Account dependencies — NOT VERIFIED
+
+The Cloudflare account, plan, domain/zone, Zero Trust organisation, existing resources, OWNER permissions, billing and real Access credentials are all **NOT VERIFIED**. No login was performed, by design: an absent Wrangler login is expected in S0.1, not an error.
+
+### Remaining risks
+
+- Cloudflare account not inspected.
+- Domain not selected.
+- Access app not created.
+- Staging secrets not provisioned.
+- Deployment without `--env staging` is unsafe: it targets the production Worker names.
+- Actual cloud DO isolation not yet verified. It is proven only in the local Wrangler runtime.
+- No staging deployment authorized.
+
+### Tests
+
+- `tests/staging-config.test.mjs` (static, 11 tests):
+  - names, the critical `script_name`, own DO storage, inherited assets;
+  - isolated rate-limit namespaces with production limits, staging vars;
+  - no workers.dev, Version URLs, routes or secrets;
+  - every guard var explicit, with no guessed Access identifiers;
+  - production DO bindings restated, never inherited;
+  - no local JSON store;
+  - root configuration unchanged.
+- `tests/staging-runtime.test.mjs` (both Workers with `env: "staging"` in the local Wrangler runtime, 5 tests):
+  - staging names and vars load, with no secrets;
+  - fail-closed paths without secrets, and `dev-token` refused;
+  - `ROUTING_SECRET` is the gateway's only;
+  - the Admin binding writes into the staging gateway's `AccessUser` namespace;
+  - assets open only with a session.
+
 ## QA status (Access Manager UI)
 
 Below 760px the user table switches to one card per user (column name shown per field, statuses as color + text, actions stacked full-width); the desktop table is unchanged.
@@ -306,7 +435,7 @@ Below 760px the user table switches to one card per user (column name shown per 
 
 - No real Cloudflare resource exists. The Durable Objects (P2.1), the gateway (P2.2) and the Admin Worker (P2.3) run only in the local Wrangler runtime; `worker/v2/store.doStub.mjs` is the older interface sketch they supersede.
 - Production Cloudflare Access is not configured: as of P2.4-B2 the `cloudflare-access` admin mode fully verifies a Service Auth JWT (signature, `iss`/`aud`/`exp`/`nbf`/`iat`, algorithm, service identity) against a configured team's JWKS, but no real Access application, Service Auth policy or service token exists anywhere — see **Policy contract (not yet created)** under P2.4-B2 for exactly what still needs to be set up by hand, and on which Cloudflare dashboard, before this mode can be turned on for real.
-- Rate limiting (gateway login, Admin Worker auth attempts, Admin Worker mutations) is implemented as of P2.4-B3 but is a no-op unless each Worker's `*_RATE_LIMIT_MODE` is explicitly `enforced` — see "P2.4-B3" below. No real Cloudflare Rate Limiting resource was created; `namespace_id` in both wrangler configs is a local placeholder label.
+- Rate limiting (gateway login, Admin Worker auth attempts, Admin Worker mutations) is implemented as of P2.4-B3 but is a no-op unless each Worker's `*_RATE_LIMIT_MODE` is explicitly `enforced` — see "P2.4-B3" below. No real Cloudflare Rate Limiting resource was created; `namespace_id` in both wrangler configs is a local placeholder label (production 1001–1003, staging 2001–2003, the latter not yet checked against the account).
 - Independent mobile QA of the Access Manager (BROWSER / OBSERVER) is still pending — see the QA status table.
 - Creation recovery (P2.4-B4) has no Manager UI controls yet: the page was out of scope, so pending users appear in the table with the non-active (red) user badge rather than a "pending" label, and reconcile / complete are Manager API calls (`/api/recovery*`, owner-token + Origin), not buttons. Replace key is the existing button.
 - Extending a key's lifetime has no OWNER action yet: `replace-key` never extends (P2.4-C M-06), so an expired time-limited key can only be followed by a new user.
