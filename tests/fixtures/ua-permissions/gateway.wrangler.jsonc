@@ -1,0 +1,13 @@
+// LOCAL TEST CONFIG ONLY (UA-2b-I1) — tests/ua-permissions-do.test.mjs runs it
+// through Wrangler's local test harness (Miniflare / workerd). Never deployed:
+// no account, no routes, no remote bindings. POLICY_WRITE_KEYS is injected by
+// the test as random, per-run, test-only keys; no key is stored anywhere.
+// Gateway test caller: a service binding to PermissionReader only, no DO binding.
+{
+  "name": "ua-pstore-gateway",
+  "main": "./caller-worker.mjs",
+  "compatibility_date": "2026-10-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "services": [{ "binding": "PERMISSIONS", "service": "ua-pstore-permissions", "entrypoint": "PermissionReader" }]
+}
