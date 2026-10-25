@@ -1,0 +1,11 @@
+// LOCAL TEST CONFIG ONLY (UA-2b-G0) — tests/ua-g0-rpc-isolation.test.mjs runs it
+// through Wrangler's local test harness (Miniflare / workerd). Never deployed:
+// no account, no routes, no remote bindings, no secrets.
+// DELIBERATELY WRONG: the PERMISSIONS binding is missing.
+{
+  "name": "ua-g0-bad-unbound",
+  "main": "./caller-worker.mjs",
+  "compatibility_date": "2026-10-15",
+  "workers_dev": false,
+  "preview_urls": false
+}

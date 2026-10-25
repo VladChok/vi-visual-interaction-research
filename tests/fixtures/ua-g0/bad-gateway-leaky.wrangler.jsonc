@@ -1,0 +1,12 @@
+// LOCAL TEST CONFIG ONLY (UA-2b-G0) — tests/ua-g0-rpc-isolation.test.mjs runs it
+// through Wrangler's local test harness (Miniflare / workerd). Never deployed:
+// no account, no routes, no remote bindings, no secrets.
+// DELIBERATELY WRONG: a Gateway bound to LeakyReader, which inherits write methods.
+{
+  "name": "ua-g0-bad-leaky",
+  "main": "./caller-worker.mjs",
+  "compatibility_date": "2026-10-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "services": [{ "binding": "PERMISSIONS", "service": "ua-g0-permissions", "entrypoint": "LeakyReader" }]
+}

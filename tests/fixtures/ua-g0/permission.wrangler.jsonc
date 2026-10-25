@@ -1,0 +1,17 @@
+// LOCAL TEST CONFIG ONLY (UA-2b-G0) — tests/ua-g0-rpc-isolation.test.mjs runs it
+// through Wrangler's local test harness (Miniflare / workerd). Never deployed:
+// no account, no routes, no remote bindings, no secrets.
+// Permission Worker: the only holder of the FakePolicyState binding.
+{
+  "name": "ua-g0-permissions",
+  "main": "./permission-worker.mjs",
+  "compatibility_date": "2026-10-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "exports": {
+    "FakePolicyState": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "STATE", "class_name": "FakePolicyState" }]
+  }
+}

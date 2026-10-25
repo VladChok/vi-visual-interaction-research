@@ -1,0 +1,14 @@
+// LOCAL TEST CONFIG ONLY (UA-2b-G0) — tests/ua-g0-rpc-isolation.test.mjs runs it
+// through Wrangler's local test harness (Miniflare / workerd). Never deployed:
+// no account, no routes, no remote bindings, no secrets.
+// DELIBERATELY WRONG: a Gateway holding the Durable Object binding itself.
+{
+  "name": "ua-g0-bad-do",
+  "main": "./caller-worker.mjs",
+  "compatibility_date": "2026-10-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{ "name": "STATE_DIRECT", "class_name": "FakePolicyState", "script_name": "ua-g0-permissions" }]
+  }
+}
