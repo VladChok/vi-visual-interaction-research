@@ -1,0 +1,10 @@
+{
+  "schema": "ua.routes/1",
+  "routes": [
+    { "method": "GET", "path": "/apps/minecraft/servers/:id/status", "application": "minecraft", "resource": "minecraft:server/:id", "action": "minecraft.server.status" },
+    { "method": "POST", "path": "/apps/minecraft/servers/:id/start", "application": "minecraft", "resource": "minecraft:server/:id", "action": "minecraft.server.start" },
+    { "method": "POST", "path": "/apps/minecraft/backups/:id/restore", "application": "minecraft", "resource": "minecraft:backup/:id", "action": "minecraft.backup.restore" },
+    { "method": "GET", "path": "/apps/atlas/sites/:id", "application": "atlas", "resource": "atlas:site/:id", "action": "atlas.site.read" },
+    { "method": "GET", "path": "/apps/sandbox/boxes/:id/open", "application": "sandbox", "resource": "sandbox:box/:id", "action": "sandbox.box.open" }
+  ]
+}
