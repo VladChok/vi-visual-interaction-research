@@ -473,11 +473,15 @@ node scripts/deploy-staging.mjs <gateway|admin> --deploy --confirm=<exact stagin
 
 ### Zero Trust onboarding (OWNER, before any deploy)
 
+> **Superseded by P2.5-S1.1** ("Account onboarding" below), which adds 2FA, the workers.dev subdomain and the service token.
+
 1. Zero Trust → choose a team name. The team domain is `<team>.cloudflareaccess.com`, which is public in the JWT issuer and the JWKS URL, so the name should be neutral.
 2. Choose the **Free** plan. Cloudflare requires a payment method even for Free ("you will not be charged"), and only the OWNER enters billing data.
 3. Check Access settings → **Strict service token authentication**. Organisations created on or after 2026-10-05 have it on, and it cannot be turned off. With it, service-token requests are authorised only by Service Auth policies, failures are `401`/`403` (never a login redirect), and no `CF_Authorization` cookie is issued. The Manager sends the `CF-Access-Client-*` headers on every call, so this is compatible.
 
 ### Access application + Service Auth (OWNER; not created)
+
+> **Superseded by P2.5-S1.1** ("Access model" below). The Admin is protected with **Worker-level Access**, not with a self-hosted application named by its workers.dev hostname. The JWT check bullet below stays valid.
 
 - **Service token:** one, staging only, with a short duration (30 days recommended). The Client Secret is shown once and goes straight into the Manager's secret file or a password manager.
 - **Access application:** a **self-hosted application** with the domain `vi-atlas-access-admin-staging.<subdomain>.workers.dev`. A hostname application is the documented path that injects `Cf-Access-Jwt-Assertion`, which `auth.mjs` verifies.
@@ -491,6 +495,8 @@ node scripts/deploy-staging.mjs <gateway|admin> --deploy --confirm=<exact stagin
   Even with no Access application in front, nothing but a JWT signed by the team's Access keys for this AUD and this service token is accepted.
 
 ### Deployment and secrets order (future S1; not executed)
+
+> **Superseded by P2.5-S1.1** ("Staging order" below): Access is activated after the Admin Worker exists, and every operation is classified by whether it changes live traffic. The reasoning about `secrets.required` below still holds.
 
 `secrets.required` is **not** used. With it, `wrangler deploy` fails while a listed secret is missing on the Worker. On the first deploy that is always the case, and the only ways around it are worse:
 
@@ -563,6 +569,8 @@ No file template is provided on purpose: these values are typed into prompts or 
 
 ### STOP and rollback
 
+> **Extended by P2.5-S1.1** ("Rollback and emergency STOP" below): blocking access without deleting data, and an ordered emergency STOP procedure.
+
 **STOP:**
 
 - the guard reports STOP;
@@ -611,6 +619,127 @@ S0.4 is not authorisation for S1.
   - the CLI exits non-zero before Wrangler ever starts.
 - `tests/staging-config.test.mjs` gained "workers.dev only in staging, root closed".
 - `tests/staging-runtime.test.mjs` gained the bootstrap-state test.
+
+## P2.5-S1.1 — Staging runbook correction (documentation only, not deployed)
+
+This corrects the S0.4 runbook against current Cloudflare Workers Access behaviour. No Worker code, Wrangler config, deploy script or test changed. Nothing was deployed, and no Zero Trust, token, secret or billing change was made.
+
+### Account state (P2.5-S1 readiness, read-only, 2026-10-26)
+
+| Item | Observed |
+|---|---|
+| Plan | Workers **Free**: 100,000 requests/day, 10 ms CPU per request; SQLite Durable Objects included |
+| Workers, Pages, Durable Objects | none; so both staging names and rate-limit namespaces 2001–2003 are free |
+| workers.dev subdomain | not registered yet |
+| Zero Trust | not onboarded: no team, no Access application, no policy, no service token |
+| Members | one; the 2FA column shows "—" |
+
+### Access model
+
+Cloudflare supports two ways to put Access in front of a Worker ([Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)):
+
+| | A. Worker-level Access (**recommended for the Admin**) | B. Hostname-based Access application |
+|---|---|---|
+| Where | Workers & Pages → the Worker → **Access** → "Protect this Worker behind Access" | Zero Trust → Access → Applications, for one specific URL |
+| Covers | every hostname of that Worker: workers.dev, previews, any later route or Custom Domain | only the hostname (or path) it names; workers.dev hostnames are among the URLs it can cover |
+| Needs | Zero Trust onboarded and the Worker already deployed | Zero Trust onboarded |
+| Why or why not here | protection follows the Worker, so a later Custom Domain cannot appear unprotected | a second hostname added later would be open until it gets its own application |
+
+A hostname-based application does **not** always need a custom domain: the Workers Access docs list workers.dev hostnames among the URLs it covers. Method B stays documented as an alternative; if it is ever used, confirm the exact dashboard flow for a workers.dev hostname live first.
+
+Rules for the Admin staging Worker (`vi-atlas-access-admin-staging`), whichever method is used:
+
+- **Scope: All traffic.** Not "Previews only". Preview URLs are off anyway (`preview_urls: false`).
+- **Exactly one policy: Service Auth**, include = the one staging service token.
+- **No human Allow and no Bypass policy.** When Worker-level Access is enabled, the built-in choices are human Allow rules ("Cloudflare account", "Email domain"). Replace that policy in Zero Trust with the Service Auth policy, and keep no Allow or Bypass rule at all. The Admin refuses human JWTs anyway (`type: app`, `sub: ""`, no `email`), but that is the second line, not the first.
+- **No account-wide Worker protection.** Never enable "Protect all Workers" in the Workers & Pages overview: it would put the Gateway behind Access too.
+- **Gateway: never behind Access.** `/login` on `vi-atlas-access-v2-staging.<subdomain>.workers.dev` stays public; the Gateway's own session check guards everything else.
+
+### JWT
+
+- Worker-level Access adds the application token in the **`Cf-Access-Jwt-Assertion`** request header. Cloudflare's own guidance is to validate it (with `jose`) against the team domain and the AUD tag, both shown when Access is enabled ([changelog, 2025-10-03](https://developers.cloudflare.com/changelog/post/2025-10-03-one-click-access-for-workers/)).
+- The Admin Worker's verification stays exactly as in P2.4-B2 / P2.4-C (`worker/admin/auth.mjs`): header only, RS256 against the team JWKS, `iss`/`aud`/`exp`/`iat`, `type === "app"`, `common_name ===` the service token Client ID, `sub === ""`, no `email`. That profile matches Cloudflare's [application token reference](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/): for a service token, `common_name` is the Client ID and `sub` "contains an empty string".
+- The Admin does not use `ctx.access`. It is not needed, and the Workers docs note it is not passed through service bindings or RPC.
+- **Mandatory live check (S2):**
+  - a valid service token through Access → `200` from the Admin API, which proves the header is present and every claim matches;
+  - no token, a wrong token or a forged header → refused.
+
+  If a valid token gets the Admin's `401`, **STOP**. Never relax a claim check to make it pass. Record only claim *names* and the outcome, never a token value.
+
+### Account onboarding (OWNER)
+
+All of these change the account, so the OWNER does them, in this order:
+
+1. **2FA.** The members page showed "—" in the 2FA column. Confirm the status in the profile and turn two-factor authentication on before anything else.
+2. **Zero Trust onboarding on the Free plan.** Cloudflare requires payment details even for Free (not charged); **only the OWNER enters them** ([getting started FAQ](https://developers.cloudflare.com/cloudflare-one/faq/getting-started-faq/)).
+3. **Neutral team name.** It becomes `<team>.cloudflareaccess.com`, public in the JWT issuer and the JWKS URL. A changed name becomes free for other accounts; a deleted organisation's name stays reserved.
+4. **workers.dev subdomain.** Neutral: it is public in every staging URL.
+5. **Strict service token authentication** (Access settings). Organisations created **on or after 2026-10-05** have it on by default and cannot turn it off; older ones can and should turn it on. With it, service-token requests are authorised only by Service Auth policies, failures are `401`/`403` instead of a login redirect, and no `CF_Authorization` cookie is issued ([changelog, 2026-10-02](https://developers.cloudflare.com/changelog/post/2026-10-02-strict-service-token-authentication/)). The Manager sends `CF-Access-Client-Id`/`-Secret` on every call, so it is compatible.
+6. **One staging service token.** Set a 30-day duration (custom durations go through **Edit**). The Client Secret is shown **only once** ([service tokens](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)), so it goes straight into a password manager or the Manager's secret file. Never chat, git, CLI arguments or logs.
+
+### Rate limiting
+
+- The Workers Rate Limiting binding counts **per Cloudflare location** and is not a global, exact threshold: a burst can get more successes than `limit` before `429`s start ([Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)). `period: 60` is valid; `namespace_id` must be unique in the account.
+- **Free-plan compatibility is unverified** until staging: the plan page and the binding docs do not mention the plan.
+- S2 records the actual behaviour without treating it as a guarantee:
+  - attempts until the first `429`, from one client location;
+  - the response of a limited request;
+  - the time until requests pass again;
+  - that a different location may count separately.
+
+  A test asserts "`429` appears and blocks further attempts", not an exact count.
+
+### Safe deploy: what each operation changes
+
+| Operation | Command (always `--config <file> --env staging`) | Live traffic changes? |
+|---|---|---|
+| Worker upload | `wrangler versions upload` (not used by the guard) | **no**: a version exists but is not deployed |
+| Live deployment | `node scripts/deploy-staging.mjs <target> --deploy --confirm=<name>` → `wrangler deploy` | **yes, immediately**. The first deploy creates the Worker and its Durable Object classes |
+| Secret version creation | `wrangler versions secret put <NAME>` | **no**: creates a new version only. After each one, confirm in the dashboard (Deployments) that the active version did not change |
+| Secret version deployment | `wrangler versions deploy` | **yes**: the chosen version goes live |
+| Access policy activation | dashboard (Worker → Access; Zero Trust → policies) | **yes, immediately**, for every hostname of that Worker, independent of Worker versions |
+| ~~Plain secret~~ | `wrangler secret put` | **yes**: "creates a new version of the Worker and deploys it immediately" ([Workers commands](https://developers.cloudflare.com/workers/wrangler/commands/workers/)). **Never used**, and never as a supposedly non-deploying step |
+
+### Staging order (revised; not executed)
+
+0. **OWNER onboarding** 1–6 above.
+1. `npm run staging:dry-run` → PASS for both Workers.
+2. **Gateway live deployment**: `--deploy --confirm=vi-atlas-access-v2-staging`. Without secrets: `/login` `200`, every asset and login `503`.
+3. **Gateway secret versions**: `ROUTING_SECRET`, `RATE_LIMIT_IP_SALT` (two `versions secret put`), then **one** `versions deploy`.
+4. **Admin live deployment**: `--deploy --confirm=vi-atlas-access-admin-staging`. Without its salt and Access identifiers it answers `503` to everything and never touches the registry (verified locally). It is public on workers.dev only during the window until step 5.
+5. **Access activation** (method A) on the Admin: All traffic; replace any built-in human policy with the single Service Auth policy, before step 7. Record the AUD and the team domain shown.
+6. **Access check:** no token → Access `401`/`403`; valid token → the Admin's `503` (still unconfigured).
+7. **Admin secret versions**: `RATE_LIMIT_IP_SALT`, `ADMIN_ACCESS_TEAM_DOMAIN`, `ADMIN_ACCESS_AUD`, `ADMIN_ACCESS_SERVICE_CLIENT_ID`, then **one** `versions deploy`.
+8. **Manager** on the OWNER's machine: `MANAGER_BACKEND=access`, `MANAGER_ADMIN_URL=https://vi-atlas-access-admin-staging.<subdomain>.workers.dev`, credential files outside the repo.
+9. **S2 live security tests**, before any user exists.
+10. First test user (time-limited key), first key delivered by hand, first login, then revoke and replace tests.
+
+### Rollback and emergency STOP
+
+- **A version rollback changes code only.** `wrangler rollback` / `wrangler versions deploy` (with `--config <file> --env staging`) switch the active version. "Resources connected to your Worker will not be changed during a rollback" ([rollbacks](https://developers.cloudflare.com/workers/configuration/versions-and-deployments/rollbacks/)): **Durable Object storage is not rolled back**, and a rollback across a Durable Object class lifecycle change (`exports`) is refused. Older code must cope with the current data.
+- **Deleting Workers or resources is not a rollback.** Deleting a `*-staging` Worker destroys its Durable Object data (users, registry). It is an OWNER decision, never part of incident response.
+- **Access can be blocked without deleting stored data:**
+  - Admin: revoke the staging service token, or change its policy to block. Access then refuses every request; the registry and users stay intact.
+  - Gateway: disable its workers.dev route in the dashboard (Worker → Settings → Domains & Routes). Atlas becomes unreachable and the data stays. This drifts from the config (`workers_dev: true`) and must be reconciled in a reviewed change.
+  - All keys and sessions: rotate the Gateway's `ROUTING_SECRET` (new secret version + deploy). The data stays, but every issued key becomes unusable for good.
+
+**Emergency STOP procedure** (defined, not run):
+
+1. **Freeze:** no further deploy, secret or policy command. Note the time and what was observed, without secret values.
+2. **Close the Admin:** Zero Trust → Service credentials → revoke the staging service token.
+3. **Close the Gateway:** disable its workers.dev route.
+4. **If a key, session or secret may have leaked:** rotate `ROUTING_SECRET` (and `RATE_LIMIT_IP_SALT`) through secret versions plus one deploy.
+5. **Delete nothing:** no Worker, Durable Object or Zero Trust organisation.
+6. **Report to FRIDAY** with the evidence; resume only with a new authorisation.
+
+### Open questions (S1.1)
+
+- The exact dashboard step for replacing the built-in human policy with Service Auth on a Worker-level Access application: verify live, before any Admin secret exists.
+- Service-token JWT claims behind Worker-level Access on workers.dev: unverified until S2.
+- Rate Limiting on Workers Free: unverified until S2.
+- CPU per request against the Free 10 ms limit: the Workers use only SHA-256, HMAC and RS256 verification, but this is unmeasured until S2.
+- `wrangler versions secret put` not deploying is implied by Cloudflare's commands reference, not stated outright. Check the active deployment after each one.
+- The comment in `wrangler.admin.jsonc` still says "self-hosted Cloudflare Access application". Configs are frozen in this task, so it changes in a later reviewed commit.
 
 ## QA status (Access Manager UI)
 
