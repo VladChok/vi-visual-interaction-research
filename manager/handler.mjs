@@ -10,15 +10,54 @@
 // every state-changing call is additionally checked against the expected
 // Origin. See manager/server.mjs for how the token/host/origin are derived
 // and docs/private-access-v2.md for the full threat-model writeup.
+import { randomToken } from '../worker/auth.mjs';
 import { managerPageHtml } from './page.mjs';
 
-// The owner token is only ever accepted from the x-owner-token header — never
-// from the URL — so it cannot leak into browser history, Referer or logs.
-const PAGE_HEADERS = {
-  'content-type': 'text/html; charset=utf-8',
-  'cache-control': 'no-store',
-  'referrer-policy': 'no-referrer',
-};
+// M-1: the page handles the owner token and one-time raw keys, so only its
+// own inline <style>/<script> may run — identified by a nonce minted fresh
+// for every page response (never reused, never derived from the owner token).
+// Everything else is refused: no other script or style source, no eval, no
+// inline event handlers, no plugins, no <base>, no framing; fetch only to
+// this same origin; forms only post back here.
+export function managerPageCsp(nonce) {
+  return [
+    "default-src 'none'",
+    `script-src 'nonce-${nonce}'`,
+    `style-src 'nonce-${nonce}'`,
+    "connect-src 'self'",
+    "img-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
+
+// JSON and error responses render nothing, so they allow nothing.
+const NO_CONTENT_CSP = "default-src 'none'; frame-ancestors 'none'";
+
+function pageHeaders(nonce) {
+  return {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    'content-security-policy': managerPageCsp(nonce),
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'DENY',
+  };
+}
+
+function plainText(body, status) {
+  return new Response(body, {
+    status,
+    headers: {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-security-policy': NO_CONTENT_CSP,
+      'x-content-type-options': 'nosniff',
+    },
+  });
+}
 
 function constantTimeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
@@ -46,14 +85,15 @@ export function createManagerHandler({ store, ownerToken, origin, host, backendL
     const url = new URL(request.url);
 
     if (!hasValidHost(request)) {
-      return new Response('Forbidden (host)', { status: 403 });
+      return plainText('Forbidden (host)', 403);
     }
 
     // The page itself is a login screen plus an empty dashboard shell; it
     // carries no user data — everything is fetched from the token-gated
     // /api/* after the owner enters the token. Any ?token= query is ignored.
     if (url.pathname === '/' && request.method === 'GET') {
-      return new Response(managerPageHtml({ backendLabel }), { headers: PAGE_HEADERS });
+      const nonce = randomToken(18);
+      return new Response(managerPageHtml({ backendLabel, nonce }), { headers: pageHeaders(nonce) });
     }
 
     if (url.pathname.startsWith('/api/')) {
@@ -62,7 +102,7 @@ export function createManagerHandler({ store, ownerToken, origin, host, backendL
       return routeApi(url, request, store);
     }
 
-    return new Response('Not found', { status: 404 });
+    return plainText('Not found', 404);
   };
 }
 
@@ -73,6 +113,8 @@ function json(body, status = 200) {
       'content-type': 'application/json',
       'cache-control': 'private, no-store',
       'referrer-policy': 'no-referrer',
+      'content-security-policy': NO_CONTENT_CSP,
+      'x-content-type-options': 'nosniff',
     },
   });
 }

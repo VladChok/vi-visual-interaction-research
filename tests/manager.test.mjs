@@ -100,9 +100,12 @@ test('15c. GET / serves the login screen without a token and never embeds user d
 
 test('15d. the owner token is never read from or accepted via the URL', async () => {
   const { handle } = makeHandler();
+  // The CSP nonce (M-1) differs on every response by design; apart from it the
+  // page must be byte-identical.
+  const withoutNonce = html => html.replace(/nonce="[^"]+"/g, 'nonce=""');
   const plain = await (await handle(req('/'))).text();
   const withQuery = await (await handle(req('/?token=' + TOKEN))).text();
-  assert.equal(withQuery, plain, '?token= must not change what GET / returns');
+  assert.equal(withoutNonce(withQuery), withoutNonce(plain), '?token= must not change what GET / returns');
   assert.ok(!withQuery.includes(TOKEN));
   assert.doesNotMatch(plain, /location\.search|URLSearchParams|localStorage\.|sessionStorage\.|document\.cookie/);
 
@@ -431,4 +434,122 @@ test('P2.4-C H-03. access mode accepts both documented Client Secret formats (cf
     '',
   ];
   for (const secret of bad) assert.throws(() => withSecret(secret), /Client Secret/, `should reject ${JSON.stringify(secret.slice(0, 12))}`);
+});
+
+// ---- P2.5 M-1: Content-Security-Policy on the Manager page ------------------
+
+function parseCsp(header) {
+  const directives = new Map();
+  for (const part of header.split(';')) {
+    const [name, ...sources] = part.trim().split(/\s+/);
+    if (name) directives.set(name, sources);
+  }
+  return directives;
+}
+
+async function pageWithNonce(handle) {
+  const res = await handle(req('/'));
+  const html = await res.text();
+  const csp = parseCsp(res.headers.get('content-security-policy') ?? '');
+  const nonce = (csp.get('script-src') ?? [])[0]?.match(/^'nonce-(.+)'$/)?.[1];
+  return { res, html, csp, nonce };
+}
+
+test('P2.5 M-1 1. GET / sends a strict CSP: nothing by default, scripts and styles only by nonce, fetch only to self', async () => {
+  const { handle } = makeHandler();
+  const { res, csp, nonce } = await pageWithNonce(handle);
+  assert.ok(nonce, 'script-src must be a nonce-source');
+  assert.deepEqual(Object.fromEntries(csp), {
+    'default-src': ["'none'"],
+    'script-src': [`'nonce-${nonce}'`],
+    'style-src': [`'nonce-${nonce}'`],
+    'connect-src': ["'self'"],
+    'img-src': ["'self'"],
+    'object-src': ["'none'"],
+    'base-uri': ["'none'"],
+    'form-action': ["'self'"],
+    'frame-ancestors': ["'none'"],
+  });
+  const header = res.headers.get('content-security-policy');
+  for (const forbidden of ["'unsafe-inline'", "'unsafe-eval'", "'unsafe-hashes'", "'strict-dynamic'", '*', 'http:', 'https:', 'data:', 'blob:']) {
+    assert.ok(!header.split(/[\s;]+/).includes(forbidden), `CSP must not contain ${forbidden}`);
+  }
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(res.headers.get('x-frame-options'), 'DENY');
+});
+
+test('P2.5 M-1 2. the nonce is fresh for every page response, unguessable in size, and unrelated to the owner token', async () => {
+  const { handle } = makeHandler();
+  const seen = new Set();
+  for (let i = 0; i < 50; i++) {
+    const { nonce } = await pageWithNonce(handle);
+    assert.match(nonce, /^[A-Za-z0-9_-]{24}$/, '18 random bytes, base64url');
+    assert.ok(!nonce.includes(TOKEN) && !TOKEN.includes(nonce));
+    seen.add(nonce);
+  }
+  assert.equal(seen.size, 50, 'a nonce must never repeat across responses');
+});
+
+test('P2.5 M-1 3. every script and style in the page carries this response\'s nonce, and nothing needs an inline exception', async () => {
+  const { handle } = makeHandler();
+  const { html, nonce } = await pageWithNonce(handle);
+  const scripts = html.match(/<script\b[^>]*>/g);
+  const styles = html.match(/<style\b[^>]*>/g);
+  assert.equal(scripts.length, 1);
+  assert.equal(styles.length, 1);
+  for (const tag of [...scripts, ...styles]) assert.equal(tag.match(/nonce="([^"]+)"/)?.[1], nonce, `${tag} must carry the response nonce`);
+  assert.doesNotMatch(html, /<script\b[^>]*\bsrc=/, 'no external script source');
+  assert.doesNotMatch(html, /<link\b/i, 'no external stylesheet or other linked resource');
+  // A CSP without 'unsafe-inline' also blocks these, so the page (including
+  // the HTML its script builds) must never rely on them.
+  assert.doesNotMatch(html, /\son[a-z]+\s*=/i, 'no inline event handler attributes');
+  assert.doesNotMatch(html, /\sstyle\s*=/i, 'no inline style attributes');
+  assert.doesNotMatch(html, /javascript:/i);
+  assert.doesNotMatch(html, /\beval\(|new Function\(|setTimeout\(\s*['"`]|setInterval\(\s*['"`]/, 'nothing that would need unsafe-eval');
+});
+
+test('P2.5 M-1 4. the page cannot be rendered without a valid nonce (no silent fallback to an unprotected page)', async () => {
+  const { managerPageHtml } = await import('../manager/page.mjs');
+  for (const nonce of [undefined, '', 'short', 'has space in it 1234567890', "x'; script-src *; '1234567890"]) {
+    assert.throws(() => managerPageHtml({ nonce }), /nonce/);
+  }
+});
+
+test('P2.5 M-1 5. JSON, Host-denial and not-found responses carry a CSP that allows nothing', async () => {
+  const { handle } = makeHandler();
+  const responses = [
+    await handle(req('/api/state', { headers: { 'x-owner-token': TOKEN } })),
+    await handle(req('/api/state')),
+    await handle(req('/', { headers: { host: 'evil.example:4176' } })),
+    await handle(req('/nope')),
+  ];
+  assert.deepEqual(responses.map(r => r.status), [200, 403, 403, 404]);
+  for (const res of responses) {
+    assert.equal(res.headers.get('content-security-policy'), "default-src 'none'; frame-ancestors 'none'");
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  }
+});
+
+test('P2.5 M-1 6. the CSP survives the real Node bridge, and Host/token guards are unchanged there', async () => {
+  const { server, port, hostHeader, ownerToken } = await startBridgeServer();
+  try {
+    const page1 = await rawRequest({ host: '127.0.0.1', port, path: '/', method: 'GET', headers: { host: hostHeader } });
+    const page2 = await rawRequest({ host: '127.0.0.1', port, path: '/', method: 'GET', headers: { host: hostHeader } });
+    assert.equal(page1.status, 200);
+    const nonce1 = parseCsp(page1.headers['content-security-policy']).get('script-src')[0];
+    const nonce2 = parseCsp(page2.headers['content-security-policy']).get('script-src')[0];
+    assert.match(nonce1, /^'nonce-[A-Za-z0-9_-]{24}'$/);
+    assert.notEqual(nonce1, nonce2);
+    assert.ok(page1.text.includes(`<script nonce="${nonce1.slice(7, -1)}">`));
+    assert.ok(!page1.text.includes(ownerToken), 'the owner token is never in the page');
+
+    const badHost = await rawRequest({ host: '127.0.0.1', port, path: '/', method: 'GET', headers: { host: 'evil.example' } });
+    assert.equal(badHost.status, 403);
+    const noToken = await rawRequest({ host: '127.0.0.1', port, path: '/api/state', method: 'GET', headers: { host: hostHeader } });
+    assert.equal(noToken.status, 403);
+    const okState = await rawRequest({ host: '127.0.0.1', port, path: '/api/state', method: 'GET', headers: { host: hostHeader, 'x-owner-token': ownerToken } });
+    assert.equal(okState.status, 200);
+  } finally {
+    await closeServer(server);
+  }
 });

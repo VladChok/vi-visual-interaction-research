@@ -5,10 +5,18 @@
 //   red = revoked/destructive, blue = control/navigation, orange = edit/change.
 const escapeText = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// Same alphabet the CSP grammar allows for a nonce-source (base64/base64url).
+const NONCE_RE = /^[A-Za-z0-9+/_-]{22,}={0,2}$/;
+
 // backendLabel names the storage the Manager is acting on (local JSON store
 // or Durable Objects via the Admin Worker) — never a URL with credentials.
-export function managerPageHtml({ backendLabel = 'local JSON store' } = {}) {
-  return `<!doctype html><html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>VI Access Manager</title><style>
+// nonce is the per-response CSP nonce from manager/handler.mjs (M-1): the
+// page's own <style> and <script> carry it, so the Content-Security-Policy
+// can refuse every other script and style, injected ones included. There is
+// no default — a page without a fresh nonce is never rendered.
+export function managerPageHtml({ backendLabel = 'local JSON store', nonce } = {}) {
+  if (typeof nonce !== 'string' || !NONCE_RE.test(nonce)) throw new Error('managerPageHtml needs a fresh CSP nonce');
+  return `<!doctype html><html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>VI Access Manager</title><style nonce="${nonce}">
 :root{--green:#3ecf6e;--yellow:#e0c23e;--red:#e05a4e;--blue:#4ea1e0;--orange:#e08a3e;--bg:#111;--panel:#1b1b1b;--line:#333;--text:#eee;--muted:#999}
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--text);font-family:system-ui,sans-serif;margin:0;padding:24px;max-width:1100px}
@@ -84,7 +92,7 @@ thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);
   <p class="muted" id="empty" hidden>No users yet.</p>
 </div>
 </div>
-<script>
+<script nonce="${nonce}">
 // Owner token lives in this variable only — never in the URL, localStorage,
 // sessionStorage or a cookie. Reloading the page signs out.
 let TOKEN = '';
