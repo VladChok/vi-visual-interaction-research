@@ -3,7 +3,7 @@
 // status glyphs only (not a redefinition of VI MASTER):
 //   green = active/confirmed, yellow = unused/attention,
 //   red = revoked/destructive, blue = control/navigation, orange = edit/change.
-import { createMutationRunner } from './mutationRunner.mjs';
+import { createMutationRunner, parseApiResponse } from './mutationRunner.mjs';
 
 const escapeText = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -91,7 +91,7 @@ thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);
   <p id="status" role="status" aria-live="polite"></p>
 </div>
 <div class="panel" id="reconcile" hidden>
-  <p><strong>Result unknown — locked.</strong> <span id="reconcile-what"></span> It is not repeated automatically.</p>
+  <p><strong id="reconcile-title">Result unknown — locked.</strong> <span id="reconcile-what"></span> It is not repeated automatically.</p>
   <p class="muted">1. Check the current state (read-only). 2. Decide what to do. 3. Unlock.</p>
   <button type="button" id="reconcile-check">Check state (read-only)</button>
   <button type="button" id="reconcile-ack" disabled>I have checked — unlock</button>
@@ -125,24 +125,32 @@ thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);
 // sessionStorage or a cookie. Reloading the page signs out.
 let TOKEN = '';
 
-// P2.6-R1: a failure is 'refused' when the Manager answered 4xx (confirmed:
-// nothing happened) and 'unknown' when the request may have been carried out
-// (network error after sending, or a 5xx from the Manager / Admin backend).
+// P2.6-R1/R2: parseApiResponse (manager/mutationRunner.mjs) decides. A 2xx
+// counts only with a JSON object; a 4xx is a confirmed refusal only with a
+// well-formed JSON error code; anything else — network error after sending,
+// 5xx, corrupt or truncated body — is 'unknown': it may have been carried out.
+${parseApiResponse.toString()}
+
 async function api(path, opts = {}) {
-  let res;
+  let text;
+  let status;
   try {
-    res = await fetch(path, {
+    const res = await fetch(path, {
       ...opts,
       cache: 'no-store',
       headers: { 'content-type': 'application/json', 'x-owner-token': TOKEN, ...(opts.headers || {}) },
     });
+    status = res.status;
+    text = await res.text();
   } catch {
     throw Object.assign(new Error('network_error'), { kind: 'unknown' });
   }
-  const body = await res.json().catch(() => ({}));
-  if (res.status === 403 && body.error === 'forbidden_token') signOut('Session ended — enter the token again.');
-  if (!res.ok) throw Object.assign(new Error(body.error || ('http_' + res.status)), { kind: res.status >= 500 ? 'unknown' : 'refused' });
-  return body;
+  try {
+    return parseApiResponse(status, text);
+  } catch (err) {
+    if (status === 403 && err.message === 'forbidden_token') signOut('Session ended — enter the token again.');
+    throw err;
+  }
 }
 
 function signOut(message = '') {
@@ -245,6 +253,8 @@ const runner = createMutationRunner({
   confirm: (question) => confirm(question),
   notify: (u) => {
     document.getElementById('reconcile').hidden = !u;
+    document.getElementById('reconcile-title').textContent = !u ? '' : u.reason === 'refresh_failed' ? 'List out of date — locked.'
+      : u.reason === 'display_failed' ? 'Result not displayed — locked.' : 'Result unknown — locked.';
     document.getElementById('reconcile-what').textContent = u ? u.op.what : '';
     document.getElementById('reconcile-ack').disabled = !(u && u.checked);
   },
@@ -263,9 +273,10 @@ function describeRow(row) {
 }
 
 // Replace: did the rotation happen? Compares with the version the OWNER saw.
-function describeReplace(userId, before) {
+function describeReplace(userId, before, reason) {
   const row = findRow(userId);
   if (!row) return 'The user is no longer listed.';
+  if (reason === 'refresh_failed') return 'The list was re-read: ' + describeRow(row);
   if (row.user.keyVersion > before.keyVersion) {
     return 'A replacement DID happen: ' + who(row.user) + ' is now on key v' + row.user.keyVersion + ' (was v' + before.keyVersion + '). ' +
       'Its raw key never reached this page and cannot be shown again; the previous key no longer works. ' +
@@ -274,8 +285,9 @@ function describeReplace(userId, before) {
   return 'No replacement happened: ' + who(row.user) + ' is still on key v' + row.user.keyVersion + '; the current key still works.';
 }
 
-function describeCreate(label, before) {
+function describeCreate(label, before, reason) {
   const fresh = USERS.filter(u => sameLabel(u.user.label, label) && !before.userIds.includes(u.user.userId));
+  if (reason === 'refresh_failed') return 'The list was re-read: ' + (fresh.length ? fresh.map(u => who(u.user)).join(', ') + ' is listed.' : 'no new user "' + label + '" is listed.');
   if (!fresh.length) return 'No user "' + label + '" was created.';
   return 'A user WAS created: ' + fresh.map(u => who(u.user)).join(', ') + '. Its key never reached this page; ' +
     'use Replace key deliberately to issue one, or Disable the user.';
@@ -294,8 +306,11 @@ function keyCell(key) {
   return keyBadge(key.status) + version + expiry;
 }
 
+// Any failure here (unreadable answer, bad shape, render error) rejects, and
+// the runner then keeps every action locked until a read-only check succeeds.
 async function refresh() {
   const { users } = await api('/api/state');
+  if (!Array.isArray(users)) throw new Error('bad_state');
   USERS = users;
   const rows = document.getElementById('rows');
   const empty = document.getElementById('empty');
@@ -359,13 +374,17 @@ function act(user, action, verb, body = {}) {
     // A conflict can be this very request, resent by the browser after its
     // answer was lost: never read it as "nothing happened".
     reconcileOn: action === 'replace-key' ? ['version_conflict'] : [],
-    describe: (b) => {
-      if (action === 'replace-key' && b) return describeReplace(user.userId, b);
+    describe: (b, reason) => {
+      if (action === 'replace-key' && b) return describeReplace(user.userId, b, reason);
       const now = findRow(user.userId);
       return now ? 'Now: ' + describeRow(now) : 'The user is no longer listed.';
     },
+    // R2: a success must carry what the action promises; a Replace without
+    // its one-time key is an unknown outcome, never "done".
+    validate: (r) => r.ok === true && (action !== 'replace-key' || isRawKey(r.rawKey)),
+    discard: hideRawKey,
     done: (result) => {
-      if (action === 'replace-key' && result.rawKey) {
+      if (action === 'replace-key') {
         showRawKey(result.rawKey, user);
         setStatus('ok', 'Done: new key for ' + who(user) + ' — save it now, it is shown once. ' +
           (result.key && result.key.expiresAt ? 'Expires ' + when(result.key.expiresAt) + '.' : 'No expiry.'));
@@ -376,18 +395,25 @@ function act(user, action, verb, body = {}) {
   });
 }
 
+const isRawKey = (k) => typeof k === 'string' && k.length >= 16 && k.length <= 512 && k.trim() === k;
+
+// The one-time key is written only into the key box — never into a status,
+// an error, the console or any stored state.
 function showRawKey(rawKey, user) {
+  if (!isRawKey(rawKey)) throw new Error('no_key');
   const box = document.getElementById('create-keybox');
   document.getElementById('create-keyfor').textContent = 'Key for ' + who(user);
   document.getElementById('create-keyvalue').textContent = rawKey;
   box.classList.add('show');
 }
 
-document.getElementById('create-dismiss').addEventListener('click', () => {
+function hideRawKey() {
   document.getElementById('create-keyvalue').textContent = '';
   document.getElementById('create-keyfor').textContent = '';
   document.getElementById('create-keybox').classList.remove('show');
-});
+}
+
+document.getElementById('create-dismiss').addEventListener('click', hideRawKey);
 
 document.getElementById('create-form').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -403,7 +429,9 @@ document.getElementById('create-form').addEventListener('submit', (e) => {
     body: { label, keyTtlSeconds: keyTtl() },
     before: { userIds: sharing.map(u => u.user.userId) },
     reconcileOn: ['already_created', 'creation_incomplete'],
-    describe: (b) => describeCreate(label, b),
+    describe: (b, reason) => describeCreate(label, b, reason),
+    validate: (r) => isRawKey(r.rawKey) && !!r.user && typeof r.user.userId === 'string' && typeof r.user.label === 'string',
+    discard: hideRawKey,
     done: (result) => {
       showRawKey(result.rawKey, result.user);
       document.getElementById('create-label').value = '';

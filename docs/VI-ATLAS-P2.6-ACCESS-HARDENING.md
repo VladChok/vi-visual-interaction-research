@@ -4,8 +4,8 @@
 **Base:** `09aeb59331b285c7c3401bdd69dd61f5cee796b6` (`docs(access): add P2.5-R1 key rotation result`)
 **Branch:** `feature/private-access-p2-6-hardening` · **Draft PR #1**, base **`feature/private-access-p2-5-manager-csp`** (stacked: its tip is the base `09aeb59`, so the PR diff is exactly P2.6; `main` does not yet contain the P2.x chain)
 **Date:** 2026-10-27
-**Revision:** P2.6-R1. These review fixes cover Manager mutation safety (section 4.1), the corrected staging runbook and the rollback conditions (section 8), and the base branch (header and section 7.2).
-**Result:** 🔵 **READY FOR FRIDAY RE-REVIEW**. `npm test` passes 246 of 246 (212 from before P2.6, 18 added in P2.6, 16 added in R1). All 66 Atlas pages load under the new CSP with 0 violations.
+**Revision:** P2.6-R2 (on R1 `258fdf1`). R2 covers the final safety edge cases: response integrity and refresh failure in the Manager (section 4.2) and a fail-closed pre-rollback check (section 8.3). R1 covered Manager mutation safety (section 4.1), the corrected staging runbook and the rollback conditions (section 8), and the base branch (header and section 7.2).
+**Result:** 🔵 **READY FOR FRIDAY RE-REVIEW**. `npm test` passes 257 of 257 (212 from before P2.6, 18 added in P2.6, 16 added in R1, 11 net added in R2). All 66 Atlas pages load under the new CSP with 0 violations.
 
 No raw key, cookie, session or device token, owner token, Authorization header, account ID or e-mail appears here. No live staging key, session, user or device was read, created or changed. Every test ran locally: Wrangler's local runtime (Miniflare / workerd), in-memory stores, and throwaway values minted per run.
 
@@ -114,7 +114,7 @@ The first P2.6 version released its lock *before* the follow-up `refresh()`, whi
   - A second attempt based on the same view is refused with 409 `version_conflict`. It mints no key, and the page locks for a check (see below).
   - An invalid version gets 400 `invalid_version`.
 - **Confirmed refusal vs. unknown outcome:**
-  - `api()` marks a 4xx as **refused**: the Manager answered and nothing happened. This covers `busy`, `version_conflict`, `invalid_ttl` and `key_expired`.
+  - `api()` marks a 4xx as **refused**: the Manager answered and nothing happened. This covers `busy`, `version_conflict`, `invalid_ttl` and `key_expired`. (R2 narrows this to a 4xx with a well-formed JSON error code; see 4.2.)
   - A network error after sending, or a 5xx, is **unknown**: the Admin Worker may already have acted.
   - A refused operation only shows its message, and the controls unlock after the refresh.
   - **Exception, found in the browser smoke test:** after the connection dropped *after* the server had acted, Chrome **resent the POST on its own**. The first request rotated the key (v1 → v2). The resent copy carried the version the OWNER saw (v1), so the compare-and-swap refused it with 409 `version_conflict`, and there was no second rotation.
@@ -150,9 +150,57 @@ The first P2.6 version released its lock *before* the follow-up `refresh()`, whi
 - **API:** `/api/state` now also returns `user.keyVersion`, `user.createdAt`, `keys[].version`, `keys[].createdAt` and `session.expiresAt`. It still returns no ids or digests of sessions or devices.
 - **Unchanged:** the nonce CSP, the owner-token header, and the Host and Origin guards.
 
+### 4.2 Response integrity and refresh failure (P2.6-R2)
+
+R1 treated any HTTP 2xx as success and read the body with `res.json().catch(() => ({}))`, so a truncated or corrupt success body became `{}`, an "OK" with nothing in it. R2 closes this and the stale-list case. Every rule lives in `manager/mutationRunner.mjs`, which the page embeds by its source.
+
+- **One response parser, `parseApiResponse(status, text)`:**
+  - **Success** only for a 2xx whose body is a JSON **object**. A corrupt, truncated, empty, `null`, array or scalar body is **unknown** (`bad_response`): the server may have acted.
+  - **Refused** only for a 4xx carrying a well-formed JSON error code (`[a-z0-9_]{1,64}`). A 4xx with a corrupt body, a 3xx, any 5xx and a network error are **unknown**.
+  - Error codes from the server are never echoed unless they match that pattern, so a body can never carry a key or a token into a status message.
+- **Required fields:** each action declares what its success must carry (`validate`). A success without it is **unknown** (`incomplete_response`) and is never shown as done.
+  - **Create:** `rawKey`, plus `user.userId` and `user.label`.
+  - **Replace:** `ok: true` and `rawKey`.
+  - **Other row actions:** `ok: true`.
+  - A key must be a trimmed string of 16–512 characters; `showRawKey` refuses anything else.
+- **Display failure:** if showing the one-time key throws, the key box is cleared at once (`discard`) and the outcome is **unknown** (`display_failed`). The panel says *"Result not displayed — locked."* and that the key cannot be shown again. The runner keeps no copy: the key exists only inside `done()` and the key box.
+- **Unknown outcome:** as in R1, everything stays locked, nothing is repeated, and only a read-only check followed by **I have checked — unlock** releases it.
+- **Refresh failure after a mutation:** if the mutation finished (done, or refused) but the follow-up `GET /api/state` failed or returned a list that is not an array (`bad_state`), the list on screen predates the change. So the runner **does not unlock**:
+  - The outcome gets `stale: true`, the panel says *"List out of date — locked."*, and every Create, Replace and row action stays disabled.
+  - **Check state (read-only)** re-reads the list. If it fails again, the lock stays and the check can simply be run again. If it succeeds, it describes the re-read row, and only then is the explicit unlock enabled.
+  - No mutation is sent at any point while stale (tested: three further attempts sent nothing).
+- **No logging:** the page script contains no `console.*`, `localStorage`, `sessionStorage` or `indexedDB`, and no status is built from a key (tested).
+- **Verified in a local browser smoke test** (throwaway in-memory store; the scratch server corrupts or strips the next answer *after* the store has acted, or answers 503 on the next `GET /api/state` requests). The key was never read: only whether the key box was shown and the key's length were checked.
+  - **HTTP 200 with truncated JSON on Replace:** *Result unknown — locked* (`bad_response`), no key box, every action disabled, unlock disabled. The server held exactly one rotation (v1 → v2). The check enabled the unlock; after it, the actions came back.
+  - **Create answered without `rawKey`:** *Result unknown* (`incomplete_response`), no key box. A second Create click while locked sent nothing, and one user was created. The check reported *"A user WAS created … Its key never reached this page; use Replace key deliberately …"*.
+  - **Replace succeeded, then two `GET /api/state` failed:** the key box was shown, then cleared; *List out of date — locked*. The first check failed (*"The state could not be read … actions stay locked"*), the second re-read the row, and only then was the unlock enabled. One rotation in total.
+  - The network log shows exactly three POSTs for the three scenarios, with no resend.
+
 ## 5. Task 4 — Tests
 
-`npm test`: **246 / 246 pass** (validate + 15 `node --test` files).
+`npm test`: **257 / 257 pass** (validate + 15 `node --test` files).
+
+**P2.6-R2 tests (11 net):**
+
+| File | Tests | Covers |
+|---|---|---|
+| `tests/manager.test.mjs` | 7 new | **1** `parseApiResponse`: only a 2xx JSON object is success; 2xx with corrupt, empty, `null`, array, scalar or HTML body → unknown; only a 4xx JSON error code is a refusal; a corrupt 4xx, 3xx and 5xx → unknown; an odd error value is never echoed · **2** HTTP 200 with corrupt JSON on Replace (the server did rotate): unknown, nothing shown, locked, no retry, the check shows v1 → v2, one rotation · **3** HTTP 200 and 201 without `rawKey`, on Create and on Replace: unknown `incomplete_response`, `done()` never ran, no unlock before the check · **4** exception while displaying the key: unknown `display_failed`, the key box cleared, locked; the key is in no status, state or outcome; no second rotation · **5** mutation succeeded but the refresh failed: locked, `stale`; three further attempts send nothing; a failed re-check keeps the lock; a good one allows the explicit unlock; one rotation · **6** a refused mutation whose refresh failed is locked too · **7** the page requires `rawKey` on Create and Replace, clears the key box on a display failure, treats a bad `/api/state` as a refresh failure, and logs or stores nothing |
+| `tests/rollback-check.test.mjs` | 9 (was 5) | kept: SAFE for no-expiry, revoked, expired and disabled users; NOT SAFE for a live key with a future deadline or a session stored past its key's deadline; short ids only · **new:** the expected user count is mandatory, and a short, empty or padded snapshot is NOT SAFE · empty, non-object or wrongly shaped Admin answers are NOT SAFE · 18 kinds of incomplete or corrupted user rows (missing or bad id, unknown or missing status, pending, not `ready`, missing or bad `keys`, no keys, missing or bad session, active session without a valid deadline) are findings · corrupted keys (bad id, unknown status, unparseable, numeric or impossible deadline, several live keys) and duplicate users are findings, also for a disabled user · output holds only short ids or `(invalid)`: no label, full id or other input · CLI: exit 0 / 2 / 1, `--expect-users` required, input never echoed |
+
+**Mutation check (R2).** Each change below was applied alone, the matching test file was run, and the source was restored (`git status` checked afterwards):
+
+| Mutation | Result |
+|---|---|
+| runner: `validate` ignored | killed (1 test fails) |
+| runner: a display failure counted as `ok` | killed (1) |
+| runner: no `refresh_failed` hold | killed (2) |
+| parser: a non-object 2xx accepted | killed (2) |
+| rollback-check: no user-count check / no `registryState` check / no `no_keys` / no date round-trip / `expectedUsers` optional | all killed (2 / 1 / 1 / 1 / 2) |
+| rollback-check: deadline findings also for rows that already have a finding | survived; equivalent: such a row already has a finding, so the verdict is NOT SAFE either way |
+
+The R2 tests found one real defect in the first R2 draft: `Date.parse('2027-02-30T00:00:00Z')` rolls over to 2 March instead of failing, so an impossible deadline was accepted. The check now requires the parsed instant to round-trip to the same date and time.
+
+**P2.6-R1 tests (16):**
 
 **P2.6-R1 tests (16):**
 
@@ -161,7 +209,7 @@ The first P2.6 version released its lock *before* the follow-up `refresh()`, whi
 | `tests/manager.test.mjs` | 9 | **1** delayed `/api/state`: locked until the refresh ends; clicks during the request and during the refresh send nothing; exactly one replace and one extra key · **2** two sequential attempts on the same displayed version → second 409 `version_conflict`, no extra key, and the page locks for a check · **3** Replace answer lost after the server acted → `unknown`, no retry (3 attempts sent nothing), no unlock before the check, the check sends no mutation and shows v1 → v2, unlock only after it · **4** 4xx = refused (no lock); 5xx = unknown; a failed check keeps the lock · **5** Create with an unknown outcome is not retried: one user · **6** Manager honours `expectedKeyVersion` (stale → 409; 0 / −1 / 1.5 / "1" → 400; nothing minted) · **7** the page embeds the tested runner verbatim, its script parses, it sends the seen version, and it has no `setBusy(false)` · **8** the DO adapter uses the seen version without reading state first · **9** browser resend: the first Replace succeeds and its answer is lost; the automatic resend gets 409; the page still locks; the check shows v1 → v2; exactly one rotation |
 | `tests/access-v2-gateway.test.mjs` | 1 | runbook S2 exactly: anonymous `HEAD /style.css` with `Accept: */*` or no Accept → 401, empty body; HTML navigation to `/`, `/style.css` or a module → 302 `/login`; `/login` → 200, nonce CSP; all hardened |
 | `tests/access-v2-do.test.mjs` | 1 | rollback compatibility: P2.6 writes only the pre-P2.6 columns and status values (no migration) and stores every session deadline at or before its key's deadline, so the pre-P2.6 check enforces it too |
-| `tests/rollback-check.test.mjs` (new) | 5 | pre-rollback check: SAFE for no-expiry, revoked, expired and disabled users; NOT SAFE for a live key with a future deadline, or a session stored past its key's deadline; short ids only; bad input fails; CLI exit codes 0 / 2 / 1 |
+| `tests/rollback-check.test.mjs` (new) | 5 (reworked in R2) | pre-rollback check: SAFE for no-expiry, revoked, expired and disabled users; NOT SAFE for a live key with a future deadline, or a session stored past its key's deadline; short ids only; bad input fails; CLI exit codes 0 / 2 / 1 |
 
 **Mutation check (R1):** with the lock released before the refresh again, as in the first P2.6 version, test P2.6-R1 1 fails. The file was restored.
 
@@ -184,7 +232,7 @@ The first P2.6 version released its lock *before* the follow-up `refresh()`, whi
 - rate limiter on, misconfigured → fail closed;
 - every bad key → one identical 401.
 
-**Staging build.** `npm run staging:dry-run`, re-run for R1 on 2026-10-27: preflight and `wrangler deploy --dry-run` PASS for the gateway and the Admin Worker. Nothing was uploaded.
+**Staging build.** `npm run staging:dry-run`, re-run for R2 on 2026-10-27: preflight and `wrangler deploy --dry-run` PASS for the gateway and the Admin Worker. Nothing was uploaded.
 
 ## 6. Changed files
 
@@ -197,11 +245,11 @@ The first P2.6 version released its lock *before* the follow-up `refresh()`, whi
 | `worker/admin/handler.mjs` | `MAX_KEY_TTL_SECONDS`; replace-key `keyTtlSeconds` |
 | `manager/handler.mjs` | busy lock; TTL parsing and pass-through; new state fields |
 | `manager/remoteStore.mjs` | TTL on create and replace |
-| `manager/page.mjs` | TTL selector, status region, lock state, target-naming confirmations, same-label badge, short id, dates; R1: uses the runner, classifies refused vs unknown, reconcile panel, sends the seen key version |
-| `manager/mutationRunner.mjs` (R1, new) | one-at-a-time runner: lock until the refresh ends, no retry of unknown outcomes, read-only reconcile, explicit unlock |
-| `scripts/rollback-check.mjs` (R1, new) | read-only pre-rollback check over a sanitized `GET /admin/users` body |
-| `tests/rollback-check.test.mjs` (R1, new), `package.json` | its tests; added to `npm test` |
-| `tests/access-v2-do.test.mjs`, `tests/access-v2-admin.test.mjs`, `tests/access-v2-gateway.test.mjs`, `tests/manager.test.mjs`, `tests/access-v2.test.mjs` | 18 P2.6 tests + 11 R1 tests |
+| `manager/page.mjs` | TTL selector, status region, lock state, target-naming confirmations, same-label badge, short id, dates; R1: uses the runner, classifies refused vs unknown, reconcile panel, sends the seen key version; R2: embeds `parseApiResponse`, required fields per action, key validation, key box cleared on a display failure, `bad_state`, panel title per reason |
+| `manager/mutationRunner.mjs` (R1, new) | one-at-a-time runner: lock until the refresh ends, no retry of unknown outcomes, read-only reconcile, explicit unlock; R2: `parseApiResponse`, `validate` / `discard`, `display_failed` and `refresh_failed` holds |
+| `scripts/rollback-check.mjs` (R1, new) | read-only pre-rollback check over a sanitized `GET /admin/users` body; R2: fail-closed, mandatory `--expect-users`, strict row, key and session validation |
+| `tests/rollback-check.test.mjs` (R1, new), `package.json` | its tests; added to `npm test`; R2: 9 tests |
+| `tests/access-v2-do.test.mjs`, `tests/access-v2-admin.test.mjs`, `tests/access-v2-gateway.test.mjs`, `tests/manager.test.mjs`, `tests/access-v2.test.mjs` | 18 P2.6 tests + 11 R1 tests + 7 R2 tests (Manager) |
 | `docs/VI-ATLAS-P2.6-ACCESS-HARDENING.md` | this report |
 
 Not changed: `worker/v2/do/schema.mjs`, Wrangler configs, `scripts/deploy-staging.mjs`, Cloudflare Access settings, secrets, Atlas sources and design, `.site-dist`.
@@ -252,7 +300,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-  B[feature/private-access-p2-6-hardening] --> T[npm test<br/>246/246]
+  B[feature/private-access-p2-6-hardening] --> T[npm test<br/>257/257]
   T --> CSP[CSP check<br/>66 pages, 0 violations]
   CSP --> DR[staging:dry-run<br/>gateway + admin PASS]
   DR --> PR["Draft PR 1<br/>base: feature/private-access-p2-5-manager-csp<br/>stacked, scoped diff"]
@@ -320,14 +368,22 @@ Only the headers are printed, and no cookie is sent or stored. `<staging-host>` 
 - Rollback and roll-forward need no migration.
 - A roll-forward restores every protection from the next request onwards.
 
-**Pre-rollback check, read-only.** `node scripts/rollback-check.mjs < users.json`:
+**Pre-rollback check, read-only.** `node scripts/rollback-check.mjs --expect-users=2 < users.json`:
 
 - **Input:** the sanitized `GET /admin/users` body, which holds no secrets.
-- **Output:** shortened ids only.
+- **`--expect-users=<n>` is mandatory:** the number of users the OWNER knows exist (today 2). Without it the check refuses to run, so an empty or truncated Admin answer can never look complete.
+- **Fail-closed (R2):** SAFE needs a complete, well-formed snapshot. Each of these is a finding, never a pass:
+  - the body is not `{ "users": [ … ] }`, or the number of rows differs from `--expect-users`;
+  - a row without a user object, a missing or malformed `userId`, a duplicate user, a status other than `active` / `disabled` (e.g. `pending`), or a `registryState` other than `ready`;
+  - `keys` missing or not an array, or an empty key list;
+  - a key with a missing or malformed `keyId`, an unknown status, or an `expiresAt` that is neither `null` nor a real UTC ISO instant (impossible dates such as 30 February included), or more than one live key;
+  - the `session` field missing, malformed, of an unknown status, or active without a valid deadline.
+- **Output:** shortened ids only (four characters and `…`), or `(invalid)` for a malformed id. No label, full id, digest or other input value is printed, and invalid input is never echoed.
 - **Result:**
-  - **SAFE** (exit 0): no active user has a live key with a future deadline, and no active session is stored past its key's deadline.
-  - **NOT SAFE** (exit 2): it lists those users.
-- **Current state** (last read-only state, 2026-10-27 03:07 UTC): **SAFE is expected**. `oiD3…` is on v3 with no expiry, and `2w8h…` is disabled with its key revoked. This must be re-run right before any rollback.
+  - **SAFE** (exit 0): the snapshot is complete, no active user has a live key with a future deadline, and no active session is stored past its key's deadline.
+  - **NOT SAFE** (exit 2): it lists every finding.
+  - **Exit 1:** unusable input or arguments (not JSON, no `--expect-users`); treated as NOT SAFE.
+- **Current state** (last read-only state, 2026-10-27 03:07 UTC): **SAFE is expected** with `--expect-users=2`. `oiD3…` is on v3 with no expiry, and `2w8h…` is disabled with its key revoked. This must be re-run right before any rollback.
 
 **A rollback of the gateway to pre-P2.6 is permitted only if all of these hold:**
 
@@ -354,6 +410,7 @@ Only the headers are printed, and no cookie is sent or stored. `<staging-host>` 
 | R2 | HSTS sent on the staging `workers.dev` host | No new effect: `workers.dev` already enforces HTTPS. A production domain decides `includeSubDomains`/`preload` separately. |
 | R3 | The busy lock is per Manager process and per tab | Two Manager processes or two tabs are not serialised by it. Replace stays protected by compare-and-swap on the version the OWNER saw (R1), so a second tab's stale Replace is refused; create is protected by `requestId`, as in P2.4. |
 | R6 | An unknown outcome is not persisted across a page reload | Reloading signs out and clears the lock. The OWNER must still run the read-only check before acting. The page says so, but a reload cannot enforce it. |
-| R7 | Pre-P2.6 gateway rollback weakens limited keys | Covered by the conditions and the read-only check in 8.3. Today no live limited key exists, so SAFE is expected. |
+| R7 | Pre-P2.6 gateway rollback weakens limited keys | Covered by the conditions and the read-only check in 8.3. Today no live limited key exists, so SAFE is expected. R2: the check fails closed on any incomplete or malformed snapshot and needs the expected user count. |
+| R8 | A one-time key that did not reach the page (incomplete answer, display failure) is lost | By design it is never shown again and never stored. The check tells the OWNER whether the rotation or creation happened; a new key needs a deliberate Replace. |
 | R4 | Local store: `keyTtlSeconds: null` on create means "store default" | The default is `null` (no expiry), so the behaviour matches DO mode unless a local store is started with a default TTL. Local dev only. |
 | R5 | Sessions opened before deploy | They keep their stored deadline, but the live-key check applies from the first request after deploy, so no session can outlive an expired key. v3 has no expiry, so the OWNER's session is unaffected. |
