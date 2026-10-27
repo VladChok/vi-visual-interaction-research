@@ -4,7 +4,7 @@
 **Authorisation:** OWNER GO "O1 STAGING GATEWAY ONLY" (GitHub Issue #7, FRIDAY procedure A–D)
 **Deployed code:** `8f0c4072ce0b24db9a6ebdd4c6647483f7fda761` on `feature/vi-atlas-guest-content-isolation` (Draft PR #8, stacked on P2.6 `7784f26`)
 **Date:** 2026-10-27 · all times UTC
-**Result:** 🟡 **HOLD.** The deploy and all read-only checks passed. The authenticated check is still open: old internal URLs must answer 404 inside a signed-in session. Only the OWNER can run it, on the bound device (section 5). This means **INVITE-05 stays on HOLD**.
+**Result:** 🟢 **ACCEPT O1 STAGING.** The deploy and all read-only checks passed. The OWNER then ran the signed-in check on the bound device (section 5): all 12 old internal URLs return 404, the guest corpus loads, and research and search hold no internal entry. **INVITE-05 is still on HOLD**, because it also needs S5 from Issue #5 and a separate `GO INVITE-05`.
 
 No raw key, cookie, session or device token, owner token, account ID, e-mail, Workers subdomain or full private ID appears here. IDs are shortened.
 
@@ -13,7 +13,7 @@ No raw key, cookie, session or device token, owner token, account ID, e-mail, Wo
 | Mark | Meaning |
 |---|---|
 | 🟢 PASS | verified by Claude: Cloudflare read, Admin read, live HTTP or the local runtime |
-| 🟡 PENDING OWNER | needs the OWNER's signed-in browser; not counted as PASS |
+| 🟣 PASS (OWNER-run) | status-only output of a fixed check script that the OWNER ran in the signed-in tab on the bound device; Claude did not observe it directly |
 | 🔴 FAIL | none |
 
 ## 1. Summary
@@ -23,8 +23,8 @@ No raw key, cookie, session or device token, owner token, account ID, e-mail, Wo
 | A. Read-only precheck | All matched: SHA, PR, account, Worker names, versions, users, rollback-check SAFE, 269/269 tests, dry-run, 175-file guest corpus | 🟢 |
 | B. One gateway deploy | `8d4b2b43` → **`c0e99033-5052-4247-ac97-ebf8381c22dd`** (10:48:22). Admin still `c9e1ed4c…` | 🟢 |
 | C1. Anonymous matrix | 69 requests across the 12 formerly published internal URLs and 11 guest paths, 0 unexpected. `/login` serves a fresh nonce | 🟢 |
-| C2. Authenticated 404 for old internal URLs | Live: needs an OWNER sign-in. The local Workers runtime test passes on the same build | 🟡 |
-| C3. Guest corpus works when signed in | Live: needs an OWNER sign-in. The build and local tests PASS | 🟡 |
+| C2. Authenticated 404 for old internal URLs | Live, signed in: **12 / 12 return 404**. The local Workers runtime test on the same build agrees | 🟣 |
+| C3. Guest corpus works when signed in | Live, signed in: **7 / 7 pages return 200** without a redirect; `/research.html` and `/search-index.json` are CLEAN | 🟣 |
 | C4. Identity state after deploy | Byte-identical to the pre-deploy snapshot; rollback-check SAFE | 🟢 |
 
 ## 2. Precheck (A), 10:46:38–10:48:13
@@ -70,9 +70,21 @@ Requests carried no cookie. Only status, location, body length and header presen
 - **Before the deploy** (10:48:13, old gateway) the same paths gave the same 302/401 answers. The anonymous behaviour did not change.
 - A first run of the probe flagged the 23 HEAD rows only because the probe expected 302 for HEAD. The runbook (P2.6-R1) specifies 401 for a HEAD without an HTML Accept, so the expectation was corrected and the probe re-run. No gateway behaviour was involved.
 
-## 5. Authenticated checks (C2, C3): PENDING OWNER
+## 5. Authenticated checks (C2, C3): PASS (OWNER-run)
 
-Claude has no session and must not create a user, issue a key, use the OWNER's key or read cookies. These checks therefore need the OWNER, signed in with v3 on the bound device. The S4 session lapsed by idle time, so a fresh sign-in is needed. Record the **status only**, from the page or DevTools → Network.
+Claude has no session and must not create a user, issue a key, use the OWNER's key or read cookies. These checks were therefore run by the OWNER, signed in with v3 on the bound device after a fresh sign-in.
+
+**Method.** The OWNER pasted a fixed, reviewed script into the DevTools console of the signed-in Atlas tab. It made same-origin `fetch` requests only (no navigation, no cookie access, no mutation) and printed one status line per path. For the two index files it printed only CLEAN or the list of matched internal names, never document text. Claude reviewed the script before it ran and received the summary below, status only.
+
+| Check | Expected | OWNER-reported result | Status |
+|---|---|---|---|
+| C2 | the 12 paths below return 404 | **12 / 12 PASS** (404) | 🟣 |
+| C3 | the 7 guest pages below return 200, not redirected to `/login` | **7 / 7 PASS** | 🟣 |
+| C3 | `/research.html` has no `VI-ATLAS`, `private-access` or other internal entry | **CLEAN** | 🟣 |
+| C3 | `/search-index.json` has no internal report | **CLEAN** | 🟣 |
+| S3 (#5) | browser console during the signed-in session | **0** "Refused to" CSP lines | 🟣 |
+
+The OWNER was not asked for, and did not send, any cookie, token, header or page text.
 
 **C2. Must be 404 (no document text).** These URLs were published before O1:
 
@@ -92,15 +104,15 @@ Claude has no session and must not create a user, issue a key, use the OWNER's k
 | 12 | `/raw/docs/provenance.md` |
 
 **C3. Must work.**
-- **Pages:** the index, one module, one case, `/research.html`, `/read/docs/provenance.html`, `/read/docs/theory.html` and `/sources.html` load.
+- **Pages (7):** the index, one module, one case, `/research.html`, `/read/docs/provenance.html`, `/read/docs/theory.html` and `/sources.html`.
 - **Research list:** `/research.html` shows no `VI-ATLAS` or `private-access` entry.
-- **Search:** searching for `P2.6`, `Cloudflare` and `staging` finds no internal report.
+- **Search:** `/search-index.json` holds no internal report, so searching for `P2.6`, `Cloudflare` or `staging` cannot find one.
 
 **Local evidence on the same build (🟢):**
 - **Runtime test:** `tests/access-v2-gateway.test.mjs` "O1-P01" runs the real gateway and Static Assets in Wrangler's local runtime with this `.site-dist`. For a signed-in user, all 12 URLs return 404 with a tiny body and `private, no-store`; guest Markdown is still served.
 - **Build tests:** `tests/guest-content.test.mjs` checks that search, research and links hold no internal entry.
 
-**Separately open under Issue #5:** S3, the browser CSP console during a signed-in walk, and S5, the restarted P2.6 Manager display.
+**Under Issue #5:** S3 (the browser CSP console during a signed-in walk) is answered above and recorded in the P2.6 staging report. S5, the restarted P2.6 Manager display, is tracked there.
 
 ## 6. Identity state (C4)
 
@@ -128,21 +140,21 @@ flowchart LR
   A -.->|"any mismatch"| STOP["STOP · no upload"]
   B --> C1["C1. Anonymous matrix<br/>69 requests · 302 / 401 · 0 unexpected<br/>fresh login nonce · headers"]
   B --> C4["C4. Identity after deploy<br/>byte-identical · SAFE<br/>Admin still c9e1ed4c"]
-  C1 --> C2["C2/C3. Signed-in check<br/>12 old URLs → 404?<br/>guest corpus OK? search clean?"]
+  C1 --> C2["C2/C3. Signed-in check (OWNER)<br/>12 / 12 old URLs → 404<br/>7 / 7 guest pages · research and search CLEAN"]
   C4 --> C2
-  C2 -->|"OWNER: all 404, corpus OK"| ACC["ACCEPT O1 STAGING"]
-  C2 -->|"pending / any content, 5xx"| HOLD["HOLD · INVITE-05 blocked<br/>no auto-rollback"]
+  C2 -->|"all PASS"| ACC["ACCEPT O1 STAGING"]
+  C2 -.->|"any content, 5xx"| HOLD["HOLD · INVITE-05 blocked<br/>no auto-rollback"]
 ```
 
 ## 9. Recommendation
 
-**🟡 HOLD → ACCEPT O1 STAGING** once the OWNER reports, for the checks in section 5:
-- C2: all 12 URLs return 404;
-- C3: the guest pages load and search and research hold no internal entry.
+**🟢 ACCEPT O1 STAGING.** The OWNER-run signed-in check in section 5 passed:
+- C2: all 12 old internal URLs return 404;
+- C3: the 7 guest pages load, and research and search hold no internal entry.
 
-If any old URL returns document text, or a 5xx appears: STOP, INVITE-05 stays on HOLD, and the case goes back to FRIDAY. FRIDAY's options are a gateway deny-list or an asset purge (O1 release notes, section 7). Do not roll back.
+Gateway `c0e99033…` stays live. No rollback is needed, and none was done.
 
-**Still on HOLD regardless:**
-- INVITE-05 (#6), which needs O1 ACCEPT, S3/S5 from #5 and a separate `GO INVITE-05`;
+**Still on HOLD:**
+- INVITE-05 (#6), which also needs S5 from #5 and a separate `GO INVITE-05`;
 - merging PR #8 / PR #1;
 - production and P3.
