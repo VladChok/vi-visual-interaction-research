@@ -24,7 +24,7 @@ No raw key, cookie, session or device token, owner token, account ID, e-mail, Wo
 | B. One gateway deploy | `8d4b2b43` → **`c0e99033-5052-4247-ac97-ebf8381c22dd`** (10:48:22). Admin still `c9e1ed4c…` | 🟢 |
 | C1. Anonymous matrix | 69 requests across the 12 formerly published internal URLs and 11 guest paths, 0 unexpected. `/login` serves a fresh nonce | 🟢 |
 | C2. Authenticated 404 for old internal URLs | Live, signed in: **12 / 12 return 404**. The local Workers runtime test on the same build agrees | 🟣 |
-| C3. Guest corpus works when signed in | Live, signed in: **7 / 7 pages return 200** without a redirect; `/research.html` and `/search-index.json` are CLEAN | 🟣 |
+| C3. Guest corpus works when signed in | Live, signed in: **7 / 7 pages end in 200** on the canonical same-origin URL (after the expected `.html` → extensionless redirect), none at `/login`; `/research.html` and `/search-index.json` are CLEAN | 🟣 |
 | C4. Identity state after deploy | Byte-identical to the pre-deploy snapshot; rollback-check SAFE | 🟢 |
 
 ## 2. Precheck (A), 10:46:38–10:48:13
@@ -79,7 +79,7 @@ Claude has no session and must not create a user, issue a key, use the OWNER's k
 | Check | Expected | OWNER-reported result | Status |
 |---|---|---|---|
 | C2 | the 12 paths below return 404 | **12 / 12 PASS** (404) | 🟣 |
-| C3 | the 7 guest pages below return 200, not redirected to `/login` | **7 / 7 PASS** | 🟣 |
+| C3 | the 7 guest pages below end in 200 on the canonical same-origin URL; the only redirect is the expected `.html` → extensionless one, never to `/login` | **7 / 7 PASS** | 🟣 |
 | C3 | `/research.html` has no `VI-ATLAS`, `private-access` or other internal entry | **CLEAN** | 🟣 |
 | C3 | `/search-index.json` has no internal report | **CLEAN** | 🟣 |
 | S3 (#5) | browser console during the signed-in session | **0** "Refused to" CSP lines | 🟣 |
