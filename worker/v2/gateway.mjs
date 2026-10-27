@@ -19,6 +19,7 @@
 // missing LOGIN_RATE_LIMITER binding or RATE_LIMIT_IP_SALT fails closed the
 // same way a missing routing secret does.
 import { loginPageHtml } from '../loginPage.mjs';
+import { randomToken } from '../auth.mjs';
 import { parseCookie } from './cookies.mjs';
 import { createDurableObjectStore } from './doStore.mjs';
 import { checkRateLimit, hashedIpKey } from '../rateLimit.mjs';
@@ -34,6 +35,51 @@ const MAX_LOGIN_BODY_BYTES = 4096;
 // runtime enforces the two staying in sync otherwise.
 export const LOGIN_RATE_LIMIT = 10; // dev default, not an approved production policy
 export const LOGIN_RATE_PERIOD_SECONDS = 60;
+
+// P2.6 security headers. ATLAS_CSP covers every response except the login
+// page: the Atlas is static HTML with external /app.js and /style.css only
+// (no inline scripts or <style> blocks, no eval, no third-party origins).
+// Its one inline need is `style="--swatch:…"` attributes, so style-src keeps
+// 'unsafe-inline' for attributes while CSP3 browsers restrict <style>/<link>
+// to 'self' through style-src-elem.
+export const ATLAS_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "style-src-elem 'self'",
+  "img-src 'self'",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+// The login page is inline by design (it must render without assets, which
+// all sit behind the session), so only its own nonce-tagged <style> and
+// <script> may run, and it may only talk to /auth/login on this origin.
+export function loginPageCsp(nonce) {
+  return [
+    "default-src 'none'",
+    `script-src 'nonce-${nonce}'`,
+    `style-src 'nonce-${nonce}'`,
+    "connect-src 'self'",
+    "img-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
+
+// Sent on every response: browsers ignore it over plain http (RFC 6797 §8.1),
+// so local dev is unaffected. One year, no includeSubDomains/preload: those
+// bind every subdomain of a future production domain and are that domain's
+// decision.
+export const HSTS = 'max-age=31536000';
+
+export const PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()';
 
 // `__Host-` requires Secure, Path=/ and no Domain: the cookie cannot be set or
 // shadowed by a subdomain or an insecure response (session fixation guard).
@@ -61,7 +107,10 @@ async function route(request, env) {
 
   if (pathname === '/login') {
     if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed('GET, HEAD');
-    return new Response(loginPageHtml(), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    const nonce = randomToken(18);
+    return new Response(loginPageHtml({ nonce }), {
+      headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': loginPageCsp(nonce) },
+    });
   }
   if (pathname === '/auth/login') {
     if (method !== 'POST') return methodNotAllowed('POST');
@@ -234,6 +283,10 @@ function json(body, status) {
 }
 
 function withSecurityHeaders(request, response) {
+  const url = new URL(request.url);
+  // Only the gateway's own login page brings a (nonce) policy; every other
+  // response — assets included — gets ATLAS_CSP, whatever it carried before.
+  const ownPolicy = url.pathname === '/login' && response.headers.get('content-security-policy')?.includes("'nonce-");
   const secured = new Response(request.method === 'HEAD' ? null : response.body, response);
   secured.headers.set('cache-control', 'private, no-store');
   secured.headers.set('pragma', 'no-cache');
@@ -241,6 +294,11 @@ function withSecurityHeaders(request, response) {
   secured.headers.set('x-content-type-options', 'nosniff');
   secured.headers.set('referrer-policy', 'no-referrer');
   secured.headers.set('x-robots-tag', 'noindex, nofollow');
-  secured.headers.set('content-security-policy', "frame-ancestors 'none'");
+  if (!ownPolicy) secured.headers.set('content-security-policy', ATLAS_CSP);
+  secured.headers.set('x-frame-options', 'DENY');
+  secured.headers.set('cross-origin-opener-policy', 'same-origin');
+  secured.headers.set('cross-origin-resource-policy', 'same-origin');
+  secured.headers.set('permissions-policy', PERMISSIONS_POLICY);
+  secured.headers.set('strict-transport-security', HSTS);
   return secured;
 }

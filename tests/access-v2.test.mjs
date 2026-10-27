@@ -356,3 +356,41 @@ test('F01. local store: a record written before keyVersion existed derives its v
   assert.equal((await store.replaceKey(user.userId, { expectedKeyVersion: 1 })).ok, true);
   assert.equal((await backend.read()).users[user.userId].keyVersion, 2);
 });
+
+// ---- P2.6: a session never outlives its key (local store parity) ------------
+
+test('P2.6 local store: a session is capped at its key deadline and dies with the key; unlimited keys keep 12 h', async () => {
+  const store = newStore();
+  const { rawKey, key } = await store.createUser('local-p26', { keyTtlSeconds: 1 });
+  assert.ok(Date.parse(key.createdAt), 'keys record createdAt');
+  const login = await store.authenticate(rawKey, {});
+  assert.equal(login.ok, true);
+  const session = await store.getSession(login.sessionId);
+  assert.equal(session.expiresAt, key.expiresAt, 'capped exactly at the key deadline');
+  assert.ok(await store.validateSession(login.sessionId));
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  assert.equal(await store.validateSession(login.sessionId), null);
+  assert.equal((await store.authenticate(rawKey, { deviceId: login.deviceId })).ok, false);
+
+  const open = newStore();
+  const u = await open.createUser('local-unlimited');
+  const before = Date.now();
+  const openLogin = await open.authenticate(u.rawKey, {});
+  const openSession = await open.getSession(openLogin.sessionId);
+  const span = Date.parse(openSession.expiresAt) - before;
+  assert.ok(span >= 12 * 3600_000 - 1000 && span <= 12 * 3600_000 + 1000);
+});
+
+test('P2.6 local store: a session without a live claimed key is invalid (revoked key, reset device)', async () => {
+  const store = newStore();
+  const { rawKey, key } = await store.createUser('local-p26-revoke');
+  const login = await store.authenticate(rawKey, {});
+  await store.revokeKey(key.keyId);
+  assert.equal(await store.validateSession(login.sessionId), null);
+
+  const other = await store.createUser('local-p26-reset');
+  const otherLogin = await store.authenticate(other.rawKey, {});
+  assert.ok(await store.validateSession(otherLogin.sessionId));
+  await store.resetDevice(other.user.userId);
+  assert.equal(await store.validateSession(otherLogin.sessionId), null);
+});

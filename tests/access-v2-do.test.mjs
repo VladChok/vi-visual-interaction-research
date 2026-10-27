@@ -431,6 +431,101 @@ test('F02. no transaction callback in AccessUser is async (nothing awaits inside
   }
 });
 
+// ---- P2.6: a session never outlives its key ---------------------------------
+
+async function sessions(binding, userId) {
+  const sql = await storageFor(binding, userId);
+  return sql.exec('SELECT status, created_at, expires_at FROM session ORDER BY created_at');
+}
+
+test('P2.6 1. a session opened with a limited key is capped at the key deadline, even with steady activity', async () => {
+  const { userId, stub, rawKey } = await createUser('CLOCKED_USER', { keyTtlSeconds: 3600 });
+  const [{ expires_at: keyDeadline }] = await deadlines('CLOCKED_USER', userId);
+  const login = await stub.authenticate(rawKey, null);
+  assert.equal(login.ok, true);
+  assert.equal(Date.parse(login.expiresAt), keyDeadline, 'login reports the capped deadline');
+  assert.equal((await sessions('CLOCKED_USER', userId))[0].expires_at, keyDeadline, 'stored exactly at the key deadline, not 12 h');
+
+  for (let elapsed = 0; elapsed < 50 * MINUTE; elapsed += 25 * MINUTE) {
+    await stub.advanceClock(25 * MINUTE);
+    assert.ok(await stub.validateSession(login.sessionToken), 'alive before the key deadline');
+  }
+  await stub.advanceClock(11 * MINUTE);
+  assert.equal(await stub.validateSession(login.sessionToken), null, 'dead after the key deadline');
+  assert.equal(await count('CLOCKED_USER', userId, "SELECT COUNT(*) AS n FROM key WHERE status = 'expired'"), 1, 'the key is marked expired');
+  assert.equal(await count('CLOCKED_USER', userId, "SELECT COUNT(*) AS n FROM session WHERE status = 'expired'"), 1);
+  assert.equal(await count('CLOCKED_USER', userId, "SELECT COUNT(*) AS n FROM session WHERE status = 'active'"), 0);
+  assert.deepEqual(await stub.authenticate(rawKey, login.deviceToken), { ok: false, reason: 'invalid_key' }, 're-auth with the expired key is refused');
+});
+
+test('P2.6 2. a session whose stored deadline predates P2.6 still dies once the key has expired', async () => {
+  const { userId, stub, rawKey } = await createUser('CLOCKED_USER', { keyTtlSeconds: 60 });
+  const login = await stub.authenticate(rawKey, null);
+  // Simulate a pre-P2.6 session row: 12 h absolute deadline, past the key's.
+  const sql = await storageFor('CLOCKED_USER', userId);
+  await sql.exec("UPDATE session SET expires_at = created_at + 43200000 WHERE status = 'active'");
+  await stub.advanceClock(30_000);
+  assert.ok(await stub.validateSession(login.sessionToken));
+  await stub.advanceClock(31_000);
+  assert.equal(await stub.validateSession(login.sessionToken), null, 'the live key check ends it');
+  assert.equal(await count('CLOCKED_USER', userId, "SELECT COUNT(*) AS n FROM key WHERE status = 'expired'"), 1);
+});
+
+test('P2.6 3. a key without expiry (as v3) keeps the normal 12 h absolute session lifetime', async () => {
+  const { userId, stub, rawKey } = await createUser('CLOCKED_USER');
+  const login = await stub.authenticate(rawKey, null);
+  const [row] = await sessions('CLOCKED_USER', userId);
+  assert.equal(row.expires_at - row.created_at, 12 * 60 * MINUTE);
+  await stub.advanceClock(25 * MINUTE);
+  assert.ok(await stub.validateSession(login.sessionToken));
+  assert.equal((await stub.getState()).keys[0].status, 'claimed');
+});
+
+test('P2.6 4. revoking the key or replacing it ends the session at once; the new key\'s session obeys the new deadline', async () => {
+  const revoked = await createUser('CLOCKED_USER');
+  const revokedLogin = await revoked.stub.authenticate(revoked.rawKey, null);
+  const { keys } = await revoked.stub.getState();
+  assert.deepEqual(await revoked.stub.revokeKey(keys[0].keyId), { ok: true });
+  assert.equal(await revoked.stub.validateSession(revokedLogin.sessionToken), null);
+
+  const { userId, stub, rawKey } = await createUser('CLOCKED_USER');
+  const first = await stub.authenticate(rawKey, null);
+  const replaced = await stub.replaceKey({ expectedKeyVersion: 1, ttlSeconds: 120 });
+  assert.equal(replaced.ok, true);
+  assert.equal(await stub.validateSession(first.sessionToken), null, 'the old key\'s session is gone');
+  const next = await stub.authenticate(replaced.rawKey, first.deviceToken);
+  assert.equal(next.ok, true);
+  const newDeadline = (await deadlines('CLOCKED_USER', userId)).at(-1).expires_at;
+  assert.ok(Number.isInteger(newDeadline), 'a TTL on replacement limits a formerly unlimited key');
+  assert.equal(Date.parse(next.expiresAt), newDeadline);
+  await stub.advanceClock(121_000);
+  assert.equal(await stub.validateSession(next.sessionToken), null);
+});
+
+test('P2.6-R1 rollback compatibility: P2.6 writes only the pre-P2.6 schema and statuses, and stores every session deadline at or before its key deadline', async () => {
+  const { userId, stub, rawKey } = await createUser('CLOCKED_USER', { keyTtlSeconds: 600 });
+  const login = await stub.authenticate(rawKey, null);
+  await stub.advanceClock(5 * MINUTE);
+  assert.ok(await stub.validateSession(login.sessionToken));
+  await stub.advanceClock(6 * MINUTE);
+  assert.equal(await stub.validateSession(login.sessionToken), null);
+
+  const sql = await storageFor('CLOCKED_USER', userId);
+  const columns = async (table) => (await sql.exec(`SELECT name FROM pragma_table_info('${table}') ORDER BY cid`)).map(r => r.name);
+  // The exact columns the pre-P2.6 code (base 09aeb59) reads and writes; schema.mjs is unchanged by P2.6, so no migration either way.
+  assert.deepEqual(await columns('key'), ['key_id', 'version', 'digest', 'status', 'claimed_at', 'expires_at', 'created_at']);
+  assert.deepEqual(await columns('session'), ['session_id', 'digest', 'device_id', 'status', 'created_at', 'last_seen_at', 'expires_at']);
+  for (const { status } of await sql.exec('SELECT DISTINCT status FROM key')) assert.ok(['unused', 'claimed', 'revoked', 'expired'].includes(status), status);
+  for (const { status } of await sql.exec('SELECT DISTINCT status FROM session')) assert.ok(['active', 'replaced', 'revoked', 'expired', 'logged_out'].includes(status), status);
+
+  // The pre-P2.6 validateSession ends a session when now > session.expires_at.
+  // Because P2.6 stores that deadline capped at the key's, a session opened
+  // under P2.6 dies at the key deadline under the old code as well.
+  const [{ expires_at: keyDeadline }] = await deadlines('CLOCKED_USER', userId);
+  const [session] = await sessions('CLOCKED_USER', userId);
+  assert.ok(session.expires_at <= keyDeadline, 'stored session deadline never past the key deadline');
+});
+
 test('missing ROUTING_SECRET fails closed', async () => {
   await server.update({ root, workers: [{ configPath: CONFIG, secrets: {} }] });
   worker = server.getWorker();

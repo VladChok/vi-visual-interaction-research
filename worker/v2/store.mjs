@@ -99,20 +99,23 @@ export function createDomainStore(backend, options = {}) {
     return fn(tables);
   }
 
-  function startSession(tables, user, deviceId) {
+  // P2.6, same rule as the AccessUser object: a session never outlives the
+  // key it was opened with (keyExpiresAt null = the key does not expire).
+  function startSession(tables, user, deviceId, keyExpiresAt = null) {
     if (user.activeSessionId) {
       const previous = tables.sessions[user.activeSessionId];
       if (previous && previous.status === 'active') previous.status = 'replaced';
     }
     const sessionId = randomToken(32);
     const now = new Date().toISOString();
+    const absolute = Date.now() + sessionAbsoluteTtlSeconds * 1000;
     const session = {
       sessionId,
       userId: user.userId,
       deviceId,
       createdAt: now,
       lastSeenAt: now,
-      expiresAt: new Date(Date.now() + sessionAbsoluteTtlSeconds * 1000).toISOString(),
+      expiresAt: new Date(keyExpiresAt === null ? absolute : Math.min(absolute, new Date(keyExpiresAt).getTime())).toISOString(),
       status: 'active',
     };
     tables.sessions[sessionId] = session;
@@ -137,7 +140,7 @@ export function createDomainStore(backend, options = {}) {
     const expiresAt = 'expiresAt' in fixed
       ? fixed.expiresAt
       : (ttl === null ? null : new Date(Date.now() + ttl * 1000).toISOString());
-    const record = { keyId, userId, digest, status: 'unused', claimedAt: null, expiresAt };
+    const record = { keyId, userId, digest, status: 'unused', claimedAt: null, expiresAt, createdAt: new Date().toISOString() };
     tables.keys[keyId] = record;
     return { rawKey, keyRecord: { ...record } };
   }
@@ -151,12 +154,13 @@ export function createDomainStore(backend, options = {}) {
   }
 
   return {
-    async createUser(label) {
+    // keyTtlSeconds (P2.6) overrides the store default for this one key.
+    async createUser(label, { keyTtlSeconds: ttlOverride } = {}) {
       return mutate(async (t) => {
         const userId = randomToken(12);
         const now = new Date().toISOString();
         t.users[userId] = { userId, label, status: 'active', activeSessionId: null, keyVersion: 1, createdAt: now, updatedAt: now };
-        const { rawKey, keyRecord } = await mintKey(t, userId);
+        const { rawKey, keyRecord } = await mintKey(t, userId, ttlOverride);
         return { user: { ...t.users[userId] }, rawKey, key: keyRecord };
       });
     },
@@ -210,7 +214,7 @@ export function createDomainStore(backend, options = {}) {
           t.devices[deviceId] = { deviceId, userId: user.userId, boundAt: now, deviceKind: 'opaque_cookie' };
           keyRecord.status = 'claimed';
           keyRecord.claimedAt = now;
-          const session = startSession(t, user, deviceId);
+          const session = startSession(t, user, deviceId, keyRecord.expiresAt);
           return { ok: true, claimed: true, userId: user.userId, deviceId, sessionId: session.sessionId, expiresAt: session.expiresAt };
         }
 
@@ -220,7 +224,7 @@ export function createDomainStore(backend, options = {}) {
           if (!device || !existingDeviceId || device.deviceId !== existingDeviceId) {
             return { ok: false, reason: 'device_mismatch' };
           }
-          const session = startSession(t, user, device.deviceId);
+          const session = startSession(t, user, device.deviceId, keyRecord.expiresAt);
           return { ok: true, claimed: false, userId: user.userId, deviceId: device.deviceId, sessionId: session.sessionId, expiresAt: session.expiresAt };
         }
 
@@ -239,6 +243,10 @@ export function createDomainStore(backend, options = {}) {
         const user = t.users[session.userId];
         if (!user || user.status !== 'active') return null;
         if (user.activeSessionId !== sessionId) return null;
+        // P2.6: the user's live key must still be claimed and unexpired.
+        const live = Object.values(t.keys).filter(k => k.userId === user.userId && (k.status === 'unused' || k.status === 'claimed'));
+        if (live.length !== 1 || live[0].status !== 'claimed') return null;
+        if (live[0].expiresAt && now > new Date(live[0].expiresAt).getTime()) return null;
         return { ...session };
       });
     },

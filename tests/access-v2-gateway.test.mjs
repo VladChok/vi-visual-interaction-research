@@ -445,6 +445,110 @@ test('13a. missing or failing Durable Object binding: 503, and ASSETS is never t
   assert.equal(assetCalls, 0);
 });
 
+// ---- P2.6: security headers -------------------------------------------------
+
+function assertHardened(res, label, { csp } = {}) {
+  const h = (name) => res.headers.get(name);
+  if (csp !== undefined) assert.equal(h('content-security-policy'), csp, `${label}: CSP`);
+  assert.equal(h('x-frame-options'), 'DENY', `${label}: x-frame-options`);
+  assert.equal(h('cross-origin-opener-policy'), 'same-origin', `${label}: COOP`);
+  assert.equal(h('cross-origin-resource-policy'), 'same-origin', `${label}: CORP`);
+  assert.match(h('permissions-policy') || '', /camera=\(\).*microphone=\(\).*geolocation=\(\)/, `${label}: permissions-policy`);
+  assert.equal(h('strict-transport-security'), 'max-age=31536000', `${label}: HSTS, without includeSubDomains/preload`);
+  assert.equal(h('x-content-type-options'), 'nosniff', `${label}: nosniff`);
+  assert.equal(h('referrer-policy'), 'no-referrer', `${label}: referrer-policy`);
+}
+
+test('P2.6 1. every Atlas response — granted, denied, missing, refused — carries the strict Atlas CSP and the hardening headers', async () => {
+  const { ATLAS_CSP } = await import('../worker/v2/gateway.mjs');
+  for (const directive of ["default-src 'self'", "script-src 'self'", "style-src-elem 'self'", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'"]) {
+    assert.ok(ATLAS_CSP.split('; ').includes(directive), directive);
+  }
+  assert.doesNotMatch(ATLAS_CSP, /script-src[^;]*'unsafe-(inline|eval)'/, 'scripts never inline or eval');
+  assert.doesNotMatch(ATLAS_CSP, /https?:|\*|data:/, 'no third-party, wildcard or data: sources');
+
+  const user = await loggedIn();
+  for (const p of Object.values(PRIVATE_PATHS)) {
+    const res = await get(p, { cookie: user.cookie });
+    assertHardened(res, p, { csp: ATLAS_CSP });
+    await assertGranted(res, p);
+  }
+  const responses = {
+    'denied html': await get('/'),
+    'denied asset': await get('/style.css', { accept: '*/*' }),
+    'missing': await get('/no-such-page.html', { cookie: user.cookie }),
+    'method': await get('/', { method: 'PUT', cookie: user.cookie }),
+    'bad login': (await login('vi2.not.a.key')).res,
+    'logout without origin': await logout(user.cookie, { origin: null }),
+  };
+  for (const [label, res] of Object.entries(responses)) {
+    assertHardened(res, label, { csp: ATLAS_CSP });
+    await res.text();
+  }
+});
+
+test('P2.6 2. the login page gets its own nonce CSP: no inline code without the nonce, fresh on every response, matching the HTML', async () => {
+  const nonces = new Set();
+  for (let i = 0; i < 3; i++) {
+    const res = await get('/login');
+    assert.equal(res.status, 200);
+    const csp = res.headers.get('content-security-policy');
+    assertHardened(res, '/login');
+    const match = csp.match(/script-src 'nonce-([A-Za-z0-9+/_=-]+)'/);
+    assert.ok(match, 'script-src is nonce-only');
+    const nonce = match[1];
+    assert.ok(csp.includes(`style-src 'nonce-${nonce}'`), 'style-src uses the same nonce');
+    for (const directive of ["default-src 'none'", "connect-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"]) {
+      assert.ok(csp.split('; ').includes(directive), directive);
+    }
+    assert.doesNotMatch(csp, /'unsafe-inline'|'unsafe-eval'|'self' 'nonce|script-src 'self'/);
+    const body = await res.text();
+    assert.equal((body.match(/<(script|style) nonce="([^"]+)">/g) || []).length, 2, 'both inline blocks carry a nonce');
+    assert.equal(new Set([...body.matchAll(/ nonce="([^"]+)"/g)].map(m => m[1])).size, 1);
+    assert.ok(body.includes(` nonce="${nonce}"`), 'the HTML nonce is the header nonce');
+    assert.doesNotMatch(body, /<(script|style)>/, 'no inline block without a nonce');
+    nonces.add(nonce);
+  }
+  assert.equal(nonces.size, 3, 'a new nonce per response');
+  const head = await get('/login', { method: 'HEAD' });
+  assert.match(head.headers.get('content-security-policy'), /'nonce-/);
+});
+
+test('P2.6 3. an Atlas response can never pick the login nonce policy', async () => {
+  const { handleGatewayRequest, ATLAS_CSP } = await import('../worker/v2/gateway.mjs');
+  // An asset that arrives with its own (even nonce) policy is overwritten.
+  const user = await loggedIn();
+  const ASSETS = { fetch: async () => new Response('ok', { headers: { 'content-security-policy': "script-src 'nonce-abc' 'unsafe-inline'" } }) };
+  const asset = await handleGatewayRequest(new Request(ORIGIN + '/style.css', { headers: { cookie: user.cookie } }), { ...env, ASSETS });
+  assert.equal(asset.status, 200);
+  assert.equal(asset.headers.get('content-security-policy'), ATLAS_CSP);
+});
+
+test('P2.6-R1 runbook S2: anonymous HEAD /style.css (curl -I, Accept */*) → 401; HTML navigation → 302 /login; /login → 200 nonce CSP; hardened every time', async () => {
+  const { ATLAS_CSP } = await import('../worker/v2/gateway.mjs');
+  const head = await get('/style.css', { method: 'HEAD', accept: '*/*' });
+  assert.equal(head.status, 401);
+  assertHardened(head, 'HEAD /style.css', { csp: ATLAS_CSP });
+  assert.equal(await head.text(), '');
+
+  const headNoAccept = await server.fetch(ORIGIN + '/style.css', { method: 'HEAD', redirect: 'manual' });
+  assert.equal(headNoAccept.status, 401, 'no Accept header at all is not HTML either');
+
+  for (const p of ['/', '/style.css', '/modules/color.html']) {
+    const nav = await get(p, { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' });
+    assert.equal(nav.status, 302, p);
+    assert.equal(nav.headers.get('location'), ORIGIN + '/login');
+    assertHardened(nav, 'GET ' + p, { csp: ATLAS_CSP });
+    await assertDenied(nav, [302]);
+  }
+
+  const login = await get('/login');
+  assert.equal(login.status, 200);
+  assert.match(login.headers.get('content-security-policy'), /^default-src 'none'; script-src 'nonce-[^']+'; style-src 'nonce-[^']+'/);
+  assertHardened(login, 'GET /login');
+  await login.text();
+});
+
 // The tests below reconfigure the harness, so they run last.
 
 test('12. an expired (idle) session closes access', async () => {

@@ -553,3 +553,514 @@ test('P2.5 M-1 6. the CSP survives the real Node bridge, and Host/token guards a
     await closeServer(server);
   }
 });
+
+// ---- P2.6: Access Manager hardening ----------------------------------------
+
+const post = (url, body) => req(url, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', origin: ORIGIN, 'x-owner-token': TOKEN },
+  body: JSON.stringify(body),
+});
+
+test('P2.6 1. a second state-changing call while one runs gets 409 busy; reads and later calls still work', async () => {
+  const store = createDomainStore(createMemoryBackend());
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const slowStore = { ...store, async createUser(...args) { await gate; return store.createUser(...args); } };
+  const handle = createManagerHandler({ store: slowStore, ownerToken: TOKEN, origin: ORIGIN, host: HOST });
+
+  const first = handle(post('/api/users', { label: 'double-click' }));
+  const second = await handle(post('/api/users', { label: 'double-click' }));
+  assert.equal(second.status, 409);
+  assert.deepEqual(await second.json(), { error: 'busy' });
+  const replaceMeanwhile = await handle(post('/api/users/x/replace-key', {}));
+  assert.equal(replaceMeanwhile.status, 409, 'replace is guarded by the same lock');
+  const read = await handle(req('/api/state', { headers: { 'x-owner-token': TOKEN } }));
+  assert.equal(read.status, 200, 'reads are never blocked');
+
+  release();
+  assert.equal((await first).status, 200);
+  assert.equal((await store.listUsers()).length, 1, 'exactly one user from the double click');
+  assert.equal((await handle(post('/api/users', { label: 'after' }))).status, 200, 'the lock is released');
+});
+
+test('P2.6 2. the lock is released after a failing call', async () => {
+  const store = createDomainStore(createMemoryBackend());
+  const failing = { ...store, async createUser() { throw new Error('boom'); } };
+  const handle = createManagerHandler({ store: failing, ownerToken: TOKEN, origin: ORIGIN, host: HOST });
+  await assert.rejects(handle(post('/api/users', { label: 'x' })));
+  const { user } = await store.createUser('still-works');
+  assert.equal((await handle(post(`/api/users/${user.userId}/revoke-session`, {}))).status, 404, 'no_active_session, not busy');
+});
+
+test('P2.6 3. key lifetime: create and replace pass a valid TTL through, refuse an invalid one, and never extend a deadline', async () => {
+  const { MAX_KEY_TTL_SECONDS } = await import('../manager/handler.mjs');
+  const { handle, store } = makeHandler();
+  for (const keyTtlSeconds of [0, -5, 1.5, '3600', MAX_KEY_TTL_SECONDS + 1]) {
+    const res = await handle(post('/api/users', { label: 'bad-ttl', keyTtlSeconds }));
+    assert.equal(res.status, 400, JSON.stringify(keyTtlSeconds));
+    assert.deepEqual(await res.json(), { error: 'invalid_ttl' });
+  }
+  assert.equal((await store.listUsers()).length, 0, 'nothing was created');
+
+  const before = Date.now();
+  const created = await (await handle(post('/api/users', { label: 'ttl-user', keyTtlSeconds: 3600 }))).json();
+  const [key] = await store.getKeysForUser(created.user.userId);
+  const deadline = Date.parse(key.expiresAt);
+  assert.ok(deadline >= before + 3600_000 && deadline <= Date.now() + 3600_000);
+
+  const unlimited = await (await handle(post('/api/users', { label: 'no-expiry', keyTtlSeconds: null }))).json();
+  assert.equal((await store.getKeysForUser(unlimited.user.userId))[0].expiresAt, null);
+
+  const bad = await handle(post(`/api/users/${created.user.userId}/replace-key`, { keyTtlSeconds: -1 }));
+  assert.equal(bad.status, 400);
+  const longer = await (await handle(post(`/api/users/${created.user.userId}/replace-key`, { keyTtlSeconds: 7200 }))).json();
+  assert.equal(longer.key.expiresAt, key.expiresAt, 'a longer TTL cannot extend');
+  const limited = await (await handle(post(`/api/users/${unlimited.user.userId}/replace-key`, { keyTtlSeconds: 60 }))).json();
+  assert.ok(limited.key.expiresAt, 'a TTL limits a formerly unlimited key');
+});
+
+test('P2.6 4. state rows tell users with the same label apart: id, createdAt, key version and dates, session expiry', async () => {
+  const { handle } = makeHandler();
+  for (let i = 0; i < 2; i++) await handle(post('/api/users', { label: 'same-label' }));
+  const { users } = await (await handle(req('/api/state', { headers: { 'x-owner-token': TOKEN } }))).json();
+  assert.equal(users.length, 2);
+  assert.notEqual(users[0].user.userId, users[1].user.userId);
+  for (const row of users) {
+    assert.ok(Date.parse(row.user.createdAt), 'user createdAt');
+    assert.equal(row.user.keyVersion, 1);
+    assert.ok(Date.parse(row.keys[0].createdAt), 'key createdAt');
+    assert.ok('version' in row.keys[0] && 'expiresAt' in row.keys[0]);
+  }
+});
+
+test('P2.6 5. the page offers a key-lifetime choice, a live status region, confirmations naming the target, and no alert()', async () => {
+  const { handle } = makeHandler();
+  const html = await (await handle(req('/'))).text();
+  assert.match(html, /<select id="key-ttl">/);
+  for (const value of ['86400', '604800', '2592000', '7776000', '']) assert.ok(html.includes(`<option value="${value}"`), value);
+  assert.match(html, /<option value="2592000" selected>/, '30 days is the default');
+  assert.match(html, /<p id="status" role="status" aria-live="polite">/);
+  assert.match(html, /id="create-keyfor"/);
+  assert.doesNotMatch(html, /\balert\(/);
+  assert.ok(html.includes("question: verb + ' ' + who(user) + '?'"), 'every action confirms its exact target');
+  assert.ok(html.includes('function setLocked(on)'));
+  assert.ok(html.includes('same label'));
+});
+
+test('P2.6 6. the DO adapter sends keyTtlSeconds on create (same requestId on the retry) and on replace; null sends nothing', async () => {
+  const calls = [];
+  let failFirst = true;
+  const fetchImpl = async (url, init) => {
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ url: String(url), method: init.method, body });
+    if (failFirst && init.method === 'POST' && String(url).endsWith('/admin/users')) {
+      failFirst = false;
+      return Response.json({ error: 'creation_incomplete' }, { status: 503 });
+    }
+    if (init.method === 'POST' && String(url).endsWith('/admin/users')) {
+      return Response.json({ user: { userId: 'u1', label: body.label }, rawKey: 'k', registryState: 'ready' }, { status: 201 });
+    }
+    if (init.method === 'GET') return Response.json({ user: { userId: 'u1', keyVersion: 3 } });
+    return Response.json({ ok: true, rawKey: 'k2', key: { keyId: 'x', status: 'unused', expiresAt: null } });
+  };
+  const remote = createRemoteAdminStore({ baseUrl: 'https://admin.example.test', token: 'dev', fetchImpl });
+  await remote.createUser('ttl', { keyTtlSeconds: 86400 });
+  const creates = calls.filter(c => c.method === 'POST' && c.url.endsWith('/admin/users'));
+  assert.equal(creates.length, 2);
+  assert.equal(creates[0].body.requestId, creates[1].body.requestId, 'one requestId across the retry');
+  assert.ok(creates.every(c => c.body.keyTtlSeconds === 86400));
+
+  calls.length = 0;
+  await remote.createUser('none');
+  assert.equal('keyTtlSeconds' in calls[0].body, false, 'no expiry = no field');
+
+  calls.length = 0;
+  await remote.replaceKey('u1', { ttlSeconds: 3600 });
+  const replace = calls.find(c => c.url.endsWith('/replace-key'));
+  assert.deepEqual(replace.body, { expectedKeyVersion: 3, keyTtlSeconds: 3600 });
+  calls.length = 0;
+  await remote.replaceKey('u1');
+  assert.deepEqual(calls.find(c => c.url.endsWith('/replace-key')).body, { expectedKeyVersion: 3 });
+});
+
+// ---- P2.6-R1: mutation safety of the page's runner --------------------------
+// The runner below is the exact code the page embeds (manager/mutationRunner.mjs).
+// Its api() goes to the real Manager handler on an in-memory store, with the
+// same refused/unknown classification as the page; /api/state can be held.
+
+async function runnerHarness({ apiFault } = {}) {
+  const { createMutationRunner, parseApiResponse } = await import('../manager/mutationRunner.mjs');
+  const { handle, store } = makeHandler();
+  const sent = [];
+  const locks = [];
+  const statuses = [];
+  let holdState = null; // a Promise that GET /api/state waits for
+  const stateFault = { fail: false }; // GET /api/state unreachable while set
+  let users = [];
+  // Classified by the page's own parseApiResponse. apiFault(path, { status, text })
+  // may return a string (the answer is lost after the server acted) or a
+  // replacement { status, text } (what the page receives instead).
+  const api = async (path, opts = {}) => {
+    const method = opts.method ?? 'GET';
+    if (method === 'GET' && holdState) await holdState;
+    if (method === 'GET' && stateFault.fail) throw Object.assign(new Error('network_error'), { kind: 'unknown' });
+    if (method === 'POST') sent.push({ path, body: JSON.parse(opts.body) });
+    const res = await handle(req(path, { method, headers: { 'content-type': 'application/json', origin: ORIGIN, 'x-owner-token': TOKEN }, body: opts.body }));
+    let answer = { status: res.status, text: await res.text() };
+    if (apiFault && method === 'POST') {
+      const fault = apiFault(path, answer);
+      if (typeof fault === 'string') throw Object.assign(new Error(fault), { kind: 'unknown' }); // the request DID reach the server
+      if (fault) answer = fault;
+    }
+    return parseApiResponse(answer.status, answer.text);
+  };
+  const refresh = async () => { users = (await api('/api/state')).users; };
+  const runner = createMutationRunner({
+    api, refresh,
+    setLocked: (on) => locks.push(on),
+    setStatus: (kind, text) => statuses.push({ kind, text }),
+    explain: (code) => code,
+    confirm: () => true,
+  });
+  const hold = () => { let release; holdState = new Promise(r => { release = r; }); return () => { holdState = null; release(); }; };
+  return { runner, store, sent, locks, statuses, hold, refresh, stateFault, users: () => users };
+}
+
+const replaceOp = (userId, keyVersion, extra = {}) => ({
+  question: 'Replace?', working: 'working', what: 'replace',
+  path: `/api/users/${userId}/replace-key`, body: { expectedKeyVersion: keyVersion }, before: { keyVersion },
+  reconcileOn: ['version_conflict'], // as the page does for Replace
+  done: () => {}, ...extra,
+});
+
+test('P2.6-R1 1. the lock is held until the delayed /api/state refresh has finished; attempts meanwhile send nothing', async () => {
+  const h = await runnerHarness();
+  const { user } = await h.store.createUser('r1-delayed');
+  const release = h.hold();
+  const first = h.runner.mutate(replaceOp(user.userId, 1));
+  assert.deepEqual(await h.runner.mutate(replaceOp(user.userId, 1)), { kind: 'skipped' }, 'second click while the request runs');
+  while (h.sent.length === 0) await new Promise(r => setImmediate(r));
+  for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); // the replace has answered; refresh is held
+  assert.equal(h.runner.locked(), true, 'still locked during the refresh');
+  assert.deepEqual(await h.runner.mutate(replaceOp(user.userId, 1)), { kind: 'skipped' }, 'click during the refresh');
+  assert.equal(h.locks.at(-1), true, 'controls were never unlocked before the refresh');
+  release();
+  assert.equal((await first).kind, 'ok');
+  assert.equal(h.runner.locked(), false);
+  assert.equal(h.locks.at(-1), false, 'unlocked only after the refresh');
+  assert.equal(h.sent.length, 1, 'exactly one replace request');
+  assert.equal((await h.store.getKeysForUser(user.userId)).length, 2, 'one original key + one replacement, no extra key');
+});
+
+test('P2.6-R1 2. two sequential attempts based on the same displayed version never mint an extra key (server CAS: 409 version_conflict → locked for a check)', async () => {
+  const h = await runnerHarness();
+  const { user } = await h.store.createUser('r1-sequential');
+  assert.equal((await h.runner.mutate(replaceOp(user.userId, 1))).kind, 'ok');
+  const second = await h.runner.mutate(replaceOp(user.userId, 1)); // stale: the OWNER still saw v1
+  assert.deepEqual(second, { kind: 'unknown', error: 'version_conflict' });
+  assert.equal(h.runner.locked(), true, 'a Replace conflict is ambiguous: locked until the read-only check');
+  assert.ok(await h.runner.reconcile());
+  assert.equal(h.runner.acknowledge(), true);
+  assert.equal((await h.store.getKeysForUser(user.userId)).length, 2);
+  assert.equal((await h.store.getUser(user.userId)).keyVersion, 2);
+});
+
+test('P2.6-R1 3. Replace with an unknown outcome (answer lost after the server acted): no retry, locked until a read-only check and an explicit unlock', async () => {
+  const h = await runnerHarness({ apiFault: (path) => (path.endsWith('/replace-key') ? 'network_error' : null) });
+  const { user } = await h.store.createUser('r1-unknown');
+  let described = null;
+  const op = replaceOp(user.userId, 1, {
+    describe: (before) => {
+      const row = h.users().find(r => r.user.userId === user.userId);
+      described = { before: before.keyVersion, now: row.user.keyVersion };
+      return row.user.keyVersion > before.keyVersion ? 'replacement happened' : 'no replacement';
+    },
+  });
+  const outcome = await h.runner.mutate(op);
+  assert.deepEqual(outcome, { kind: 'unknown', error: 'network_error' });
+  assert.equal(h.runner.locked(), true, 'stays locked');
+  assert.match(h.statuses.at(-1).text, /Result unknown/);
+  assert.equal(h.runner.acknowledge(), false, 'cannot unlock before the check');
+  for (let i = 0; i < 3; i++) assert.deepEqual(await h.runner.mutate(op), { kind: 'skipped' }, 'never repeated');
+  assert.equal(h.sent.length, 1);
+
+  const before = h.sent.length;
+  assert.equal(await h.runner.reconcile(), 'replacement happened');
+  assert.equal(h.sent.length, before, 'the check sends no mutation');
+  assert.deepEqual(described, { before: 1, now: 2 }, 'the check shows the rotation did happen');
+  assert.equal(h.runner.locked(), true, 'still locked after the check until the OWNER decides');
+  assert.equal(h.runner.acknowledge(), true);
+  assert.equal(h.runner.locked(), false);
+  assert.equal((await h.store.getKeysForUser(user.userId)).length, 2, 'no automatic second rotation');
+});
+
+test('P2.6-R1 4. a 5xx is an unknown outcome; a 4xx is a confirmed refusal; a failed check keeps the lock', async () => {
+  const store = createDomainStore(createMemoryBackend());
+  const failing = { ...store, async revokeSession() { throw new Error('admin_backend_503'); } };
+  const { createMutationRunner, parseApiResponse } = await import('../manager/mutationRunner.mjs');
+  const handle = createManagerHandler({ store: failing, ownerToken: TOKEN, origin: ORIGIN, host: HOST });
+  const api = async (path, opts = {}) => {
+    let res;
+    try { res = await handle(req(path, { method: opts.method ?? 'GET', headers: { 'content-type': 'application/json', origin: ORIGIN, 'x-owner-token': TOKEN }, body: opts.body })); }
+    catch { res = new Response('{"error":"internal"}', { status: 500 }); } // what the Node bridge answers
+    return parseApiResponse(res.status, await res.text());
+  };
+  let stateFails = false;
+  const runner = createMutationRunner({
+    api, refresh: async () => { if (stateFails) throw new Error('down'); await api('/api/state'); },
+    setLocked: () => {}, setStatus: () => {}, explain: (c) => c, confirm: () => true,
+  });
+  const { user } = await store.createUser('r1-5xx');
+  const login = await store.authenticate((await store.replaceKey(user.userId, { expectedKeyVersion: 1 })).rawKey, {});
+  assert.equal(login.ok, true);
+
+  const bad = await runner.mutate({ working: 'w', what: 'ttl', path: `/api/users/${user.userId}/replace-key`, body: { keyTtlSeconds: -1 }, done: () => {} });
+  assert.deepEqual(bad, { kind: 'refused', error: 'invalid_ttl' });
+  assert.equal(runner.locked(), false);
+
+  const r = await runner.mutate({ working: 'w', what: 'end', path: `/api/users/${user.userId}/revoke-session`, body: {}, done: () => {} });
+  assert.equal(r.kind, 'unknown');
+  stateFails = true;
+  assert.equal(await runner.reconcile(), null, 'the check failed');
+  assert.equal(runner.acknowledge(), false, 'no unlock without a successful check');
+  stateFails = false;
+  assert.ok(await runner.reconcile());
+  assert.equal(runner.acknowledge(), true);
+});
+
+test('P2.6-R1 5. Create with an unknown outcome is not retried: exactly one user exists', async () => {
+  const h = await runnerHarness({ apiFault: (path) => (path === '/api/users' ? 'network_error' : null) });
+  const op = { working: 'w', what: 'create', path: '/api/users', body: { label: 'r1-create' }, before: { userIds: [] }, done: () => {}, describe: () => 'checked' };
+  assert.equal((await h.runner.mutate(op)).kind, 'unknown');
+  assert.deepEqual(await h.runner.mutate(op), { kind: 'skipped' });
+  assert.equal((await h.store.listUsers()).length, 1);
+});
+
+test('P2.6-R1 6. the Manager honours the version the OWNER saw; an invalid one is refused', async () => {
+  const { handle, store } = makeHandler();
+  const { user } = await store.createUser('r1-version');
+  const stale = await handle(post(`/api/users/${user.userId}/replace-key`, { expectedKeyVersion: 7 }));
+  assert.equal(stale.status, 409);
+  assert.deepEqual(await stale.json(), { error: 'version_conflict' });
+  for (const expectedKeyVersion of [0, -1, 1.5, '1']) {
+    const res = await handle(post(`/api/users/${user.userId}/replace-key`, { expectedKeyVersion }));
+    assert.equal(res.status, 400, JSON.stringify(expectedKeyVersion));
+  }
+  assert.equal((await store.getKeysForUser(user.userId)).length, 1, 'nothing was minted');
+  assert.equal((await handle(post(`/api/users/${user.userId}/replace-key`, { expectedKeyVersion: 1 }))).status, 200);
+});
+
+test('P2.6-R1 7. the page embeds the tested runner verbatim, sends the seen version on Replace, and its script parses', async () => {
+  const { createMutationRunner, parseApiResponse } = await import('../manager/mutationRunner.mjs');
+  const { handle } = makeHandler();
+  const html = await (await handle(req('/'))).text();
+  const script = html.slice(html.indexOf('<script nonce')).replace(/^<script[^>]*>/, '').replace(/<\/script>[\s\S]*$/, '');
+  assert.ok(script.includes(createMutationRunner.toString()), 'the exact tested source');
+  assert.doesNotThrow(() => new Function(script), 'the page script is valid JavaScript');
+  assert.ok(script.includes('expectedKeyVersion: before.keyVersion'));
+  assert.ok(script.includes("reconcileOn: action === 'replace-key' ? ['version_conflict'] : []"), 'a Replace conflict is treated as unknown');
+  assert.ok(script.includes("reconcileOn: ['already_created', 'creation_incomplete']"));
+  assert.ok(script.includes(parseApiResponse.toString()), 'the exact tested response parser');
+  assert.ok(script.includes('return parseApiResponse(status, text);'));
+  assert.match(html, /id="reconcile-check"/);
+  assert.match(html, /id="reconcile-ack" disabled/);
+  assert.doesNotMatch(script, /setBusy\(false\)/);
+});
+
+test('P2.6-R1 8. the DO adapter uses the seen version without reading state first', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+    return Response.json({ error: 'version_conflict' }, { status: 409 });
+  };
+  const remote = createRemoteAdminStore({ baseUrl: 'https://admin.example.test', token: 'dev', fetchImpl });
+  assert.deepEqual(await remote.replaceKey('u1', { expectedKeyVersion: 2 }), { ok: false, error: 'version_conflict' });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].body, { expectedKeyVersion: 2 });
+});
+
+test('P2.6-R1 9. a browser resend of a Replace whose answer was lost: the resend gets 409, the page still locks, and the check shows the rotation happened (found in the browser smoke test)', async () => {
+  const { createMutationRunner, parseApiResponse } = await import('../manager/mutationRunner.mjs');
+  const { handle, store } = makeHandler();
+  const call = (path, opts) => handle(req(path, { method: opts.method ?? 'GET', headers: { 'content-type': 'application/json', origin: ORIGIN, 'x-owner-token': TOKEN }, body: opts.body }));
+  const sent = [];
+  let resendNext = false;
+  // Like Chrome on a reused keep-alive socket closed without an answer: the
+  // first POST is carried out, its answer is lost, and the browser resends
+  // it on its own. The page only ever sees the resend's answer.
+  const api = async (path, opts = {}) => {
+    let res = await call(path, opts);
+    if (opts.method === 'POST') sent.push(path);
+    if (resendNext && opts.method === 'POST') {
+      resendNext = false;
+      res = await call(path, opts);
+      sent.push(path + ' (resent)');
+    }
+    return parseApiResponse(res.status, await res.text());
+  };
+  let users = [];
+  const runner = createMutationRunner({
+    api, refresh: async () => { users = (await api('/api/state')).users; },
+    setLocked: () => {}, setStatus: () => {}, explain: (c) => c, confirm: () => true,
+  });
+  const { user } = await store.createUser('r1-resend');
+  resendNext = true;
+  const outcome = await runner.mutate(replaceOp(user.userId, 1, {
+    describe: (before) => 'v' + before.keyVersion + ' → v' + users.find(r => r.user.userId === user.userId).user.keyVersion,
+  }));
+  assert.deepEqual(outcome, { kind: 'unknown', error: 'version_conflict' }, 'not presented as "nothing happened"');
+  assert.deepEqual(sent, [`/api/users/${user.userId}/replace-key`, `/api/users/${user.userId}/replace-key (resent)`]);
+  assert.equal(runner.locked(), true);
+  assert.equal((await store.getKeysForUser(user.userId)).length, 2, 'the CAS stopped the resend: exactly one rotation');
+  assert.equal(await runner.reconcile(), 'v1 → v2', 'the check reveals the rotation that did happen');
+  assert.equal(runner.acknowledge(), true);
+});
+
+// ---- P2.6-R2: response integrity and refresh failure -------------------------
+
+// What the page requires of each success (manager/page.mjs validate/isRawKey).
+const isKey = (k) => typeof k === 'string' && k.length >= 16 && k.length <= 512 && k.trim() === k;
+const pageReplaceOp = (userId, keyVersion, extra = {}) => replaceOp(userId, keyVersion, {
+  validate: (r) => r.ok === true && isKey(r.rawKey), ...extra,
+});
+const pageCreateOp = (label, extra = {}) => ({
+  working: 'w', what: 'create', path: '/api/users', body: { label }, before: { userIds: [] },
+  reconcileOn: ['already_created', 'creation_incomplete'],
+  validate: (r) => isKey(r.rawKey) && !!r.user && typeof r.user.userId === 'string' && typeof r.user.label === 'string',
+  describe: () => 'checked', done: () => {}, ...extra,
+});
+
+test('P2.6-R2 1. parseApiResponse: only a 2xx JSON object is success; only a 4xx JSON error code is a confirmed refusal; the body never leaks into the error', async () => {
+  const { parseApiResponse } = await import('../manager/mutationRunner.mjs');
+  const kindOf = (status, text) => { try { parseApiResponse(status, text); return 'ok'; } catch (e) { return e.kind + ':' + e.message; } };
+  assert.deepEqual(parseApiResponse(200, '{"ok":true}'), { ok: true });
+  assert.deepEqual(parseApiResponse(201, '{"user":{}}'), { user: {} });
+  for (const text of ['{"ok":tru', '', 'null', '[]', '"ok"', '42', '<html>', undefined]) {
+    assert.equal(kindOf(200, text), 'unknown:bad_response', `200 ${JSON.stringify(text)}`);
+  }
+  assert.equal(kindOf(409, '{"error":"busy"}'), 'refused:busy');
+  assert.equal(kindOf(403, '{"error":"forbidden_token"}'), 'refused:forbidden_token');
+  assert.equal(kindOf(409, '{"error":"busy"'), 'unknown:http_409', 'a corrupt 4xx is not a confirmed refusal');
+  assert.equal(kindOf(404, ''), 'unknown:http_404');
+  assert.equal(kindOf(400, '{"error":"vi2.SECRETSECRETSECRET.x"}'), 'unknown:http_400', 'an odd error value is never echoed');
+  assert.equal(kindOf(500, '{"error":"internal"}'), 'unknown:internal');
+  assert.equal(kindOf(503, '{"error":"creation_incomplete"}'), 'unknown:creation_incomplete');
+  assert.equal(kindOf(302, ''), 'unknown:http_302');
+});
+
+test('P2.6-R2 2. HTTP 200 with corrupt JSON on Replace (the server DID rotate): unknown, locked, no retry, the check shows the rotation', async () => {
+  const h = await runnerHarness({ apiFault: (path, answer) => (path.endsWith('/replace-key') ? { status: 200, text: answer.text.slice(0, 20) } : null) });
+  const { user } = await h.store.createUser('r2-corrupt');
+  let shown = 0;
+  const op = pageReplaceOp(user.userId, 1, {
+    done: () => { shown++; },
+    describe: (before) => 'v' + before.keyVersion + ' → v' + h.users().find(r => r.user.userId === user.userId).user.keyVersion,
+  });
+  assert.deepEqual(await h.runner.mutate(op), { kind: 'unknown', error: 'bad_response' });
+  assert.equal(shown, 0, 'nothing was presented as a success');
+  assert.equal(h.runner.locked(), true);
+  assert.deepEqual(await h.runner.mutate(op), { kind: 'skipped' });
+  assert.equal(h.sent.length, 1);
+  assert.equal(await h.runner.reconcile(), 'v1 → v2');
+  assert.equal(h.runner.acknowledge(), true);
+  assert.equal((await h.store.getKeysForUser(user.userId)).length, 2, 'exactly one rotation');
+});
+
+test('P2.6-R2 3. HTTP 200/201 without rawKey (Create and Replace): unknown incomplete_response, never shown as done, locked', async () => {
+  const strip = (answer) => { const body = JSON.parse(answer.text); delete body.rawKey; return { status: answer.status, text: JSON.stringify(body) }; };
+  for (const [label, makeOp, setup] of [
+    ['create', (h) => pageCreateOp('r2-nokey', { done: () => { h.shown++; } }), async () => null],
+    ['replace', (h, u) => pageReplaceOp(u.userId, 1, { done: () => { h.shown++; } }), async (h) => (await h.store.createUser('r2-nokey-replace')).user],
+  ]) {
+    for (const status of [200, 201]) {
+      const h = await runnerHarness({ apiFault: (path, answer) => (answer.status === 200 && path !== '/api/state' ? strip({ ...answer, status }) : null) });
+      h.shown = 0;
+      const u = await setup(h);
+      const outcome = await h.runner.mutate(makeOp(h, u));
+      assert.deepEqual(outcome, { kind: 'unknown', error: 'incomplete_response' }, `${label} ${status}`);
+      assert.equal(h.shown, 0, `${label} ${status}: done() never ran`);
+      assert.equal(h.runner.locked(), true);
+      assert.equal(h.runner.acknowledge(), false, 'no unlock before the check');
+    }
+  }
+});
+
+test('P2.6-R2 4. an exception while displaying the one-time key: unknown display_failed, the key box is cleared, locked; the key is in no status, state or outcome', async () => {
+  const h = await runnerHarness();
+  const { user } = await h.store.createUser('r2-display');
+  let seenKey = null;
+  let discarded = 0;
+  const op = pageReplaceOp(user.userId, 1, {
+    done: (result) => { seenKey = result.rawKey; throw new Error('render failed'); },
+    discard: () => { discarded++; },
+    describe: () => 'checked',
+  });
+  const outcome = await h.runner.mutate(op);
+  assert.deepEqual(outcome, { kind: 'unknown', error: 'display_failed' });
+  assert.ok(isKey(seenKey), 'the key reached done() once');
+  assert.equal(discarded, 1, 'whatever was half-shown is cleared');
+  assert.equal(h.runner.locked(), true);
+  assert.match(h.statuses.at(-1).text, /could not be shown here; it will not be shown again/);
+  const everything = JSON.stringify([outcome, h.statuses, h.runner.state(), h.locks]);
+  assert.ok(!everything.includes(seenKey), 'the one-time key appears in no status, state or outcome');
+  assert.deepEqual(await h.runner.mutate(op), { kind: 'skipped' }, 'no automatic second rotation');
+  assert.ok(await h.runner.reconcile());
+  assert.equal(h.runner.acknowledge(), true);
+  assert.equal((await h.store.getKeysForUser(user.userId)).length, 2);
+});
+
+test('P2.6-R2 5. a mutation that succeeded but whose refresh failed keeps everything locked; no second mutation; a failed re-check keeps the lock; a good one allows the explicit unlock', async () => {
+  const h = await runnerHarness();
+  const { user } = await h.store.createUser('r2-refresh');
+  let shown = 0;
+  const op = pageReplaceOp(user.userId, 1, { done: () => { shown++; }, describe: (b, reason) => 'reason=' + reason });
+  h.stateFault.fail = true;
+  const outcome = await h.runner.mutate(op);
+  assert.deepEqual(outcome, { kind: 'ok', stale: true });
+  assert.equal(shown, 1, 'the one-time key was shown');
+  assert.equal(h.runner.locked(), true, 'stale list: locked');
+  assert.equal(h.locks.at(-1), true);
+  assert.equal(h.runner.state().unresolved.reason, 'refresh_failed');
+  assert.match(h.statuses.at(-1).text, /could not be re-read/);
+
+  for (let i = 0; i < 3; i++) assert.deepEqual(await h.runner.mutate(pageReplaceOp(user.userId, 2)), { kind: 'skipped' });
+  assert.equal(h.sent.length, 1, 'no second mutation while stale');
+
+  assert.equal(await h.runner.reconcile(), null, 'state still unreachable');
+  assert.equal(h.runner.acknowledge(), false, 'no unlock after a failed check');
+  assert.equal(h.runner.locked(), true);
+
+  h.stateFault.fail = false;
+  assert.equal(await h.runner.reconcile(), 'reason=refresh_failed', 'the safe read-only path, retried');
+  assert.equal(h.runner.locked(), true, 'still locked until the OWNER decides');
+  assert.equal(h.runner.acknowledge(), true);
+  assert.equal(h.runner.locked(), false);
+  assert.equal(h.sent.length, 1);
+  assert.equal((await h.store.getKeysForUser(user.userId)).length, 2);
+});
+
+test('P2.6-R2 6. a refused mutation whose refresh failed is locked too (the list is stale either way)', async () => {
+  const h = await runnerHarness();
+  const { user } = await h.store.createUser('r2-refused-stale');
+  h.stateFault.fail = true;
+  const outcome = await h.runner.mutate({ working: 'w', what: 'ttl', path: `/api/users/${user.userId}/replace-key`, body: { keyTtlSeconds: -1 }, done: () => {} });
+  assert.deepEqual(outcome, { kind: 'refused', error: 'invalid_ttl', stale: true });
+  assert.equal(h.runner.locked(), true);
+  h.stateFault.fail = false;
+  assert.ok(await h.runner.reconcile());
+  assert.equal(h.runner.acknowledge(), true);
+});
+
+test('P2.6-R2 7. the page requires rawKey on Create and Replace, clears the key box on a display failure, and treats a bad /api/state as a refresh failure', async () => {
+  const { handle } = makeHandler();
+  const html = await (await handle(req('/'))).text();
+  const script = html.slice(html.indexOf('<script nonce')).replace(/^<script[^>]*>/, '').replace(/<\/script>[\s\S]*$/, '');
+  assert.ok(script.includes("validate: (r) => r.ok === true && (action !== 'replace-key' || isRawKey(r.rawKey)),"));
+  assert.ok(script.includes("validate: (r) => isRawKey(r.rawKey) && !!r.user && typeof r.user.userId === 'string' && typeof r.user.label === 'string',"));
+  assert.equal((script.match(/discard: hideRawKey,/g) || []).length, 2);
+  assert.ok(script.includes("if (!isRawKey(rawKey)) throw new Error('no_key');"));
+  assert.ok(script.includes("if (!Array.isArray(users)) throw new Error('bad_state');"));
+  assert.doesNotMatch(script, /console\.[a-z]+\(|localStorage\.|sessionStorage\.|indexedDB/, 'nothing is logged or stored');
+  assert.doesNotMatch(script, /setStatus\([^)]*rawKey/, 'the key never goes into a status');
+});
