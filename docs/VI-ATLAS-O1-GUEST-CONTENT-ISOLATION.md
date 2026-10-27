@@ -5,9 +5,10 @@
 **Base:** `7784f261cb97a3bfd15930b31cbbc89d1c1f3e3f` (P2.6 staging report) on `feature/private-access-p2-6-hardening`
 **Branch:** `feature/vi-atlas-guest-content-isolation` · Draft PR stacked on `feature/private-access-p2-6-hardening` (not `main`)
 **Date:** 2026-10-27
-**Result:** 🔵 **READY FOR FRIDAY CODE REVIEW.** The OWNER confirmed the content classification on 2026-10-27 (section 8).
-- `npm test`: 268 of 268 pass. That is 257 existing tests, 10 new build tests and 1 new gateway runtime test.
-- 8 of 8 mutations were killed.
+**Revision:** O1-R1, on `b9232b0`. It adds a fail-closed OWNER review gate and guarantees that no stale or partial `.site-dist` survives a failed build (section 3.1). This answers FRIDAY's CHANGES REQUESTED on PR #8.
+**Result:** 🔵 **READY FOR FRIDAY REVIEW.** The OWNER confirmed the content classification on 2026-10-27 (section 8).
+- `npm test`: 269 of 269 pass. That is 257 existing tests, 11 build tests and 1 gateway runtime test.
+- 14 of 14 mutations were killed: 7 for R1 and 7 earlier ones re-run.
 - `npm run staging:dry-run`: PASS for gateway and admin, nothing uploaded.
 
 **Live state:** staging is unchanged. Gateway `8d4b2b43` still serves the old build, including the internal reports, until a separate OWNER GO for a gateway deploy.
@@ -20,8 +21,8 @@ No raw key, cookie, token, credential, account ID, e-mail, Workers subdomain or 
 |---|---|---|---|
 | 1 | Content policy | `site/guest-content-manifest.json` sets the policy to deny by default. The build publishes only files listed with `audience: "guest"`. Every other file, including any new `docs/*.md`, stays in the private repository. Every entry is an explicit path with a class and a reason; no globs or prefixes. | 🔵 |
 | 2 | Build | `scripts/build-site.mjs` applies the policy before anything is written. This covers `raw/` files, `read/` pages, the `research.html` list, `search-index.json` records, links inside Markdown, the sidebar, the home page, and assets. The policy is enforced by `scripts/guest-content.mjs`. | 🔵 |
-| 3 | Fail-closed guards | The build stops in these cases: a manifest entry names a missing file, has an unknown audience or a glob, the policy is not deny-by-default, or an essential page (LICENSE, coverage, Research 09, Beauty) is excluded. An **output tripwire** scans every generated file for infrastructure words such as `wrangler`, `cloudflare`, `workers.dev`, `VI-ATLAS-P2` and `private-access`; one hit deletes `.site-dist` and fails the build. Unclassified inputs are excluded and named in a warning. | 🔵 |
-| 4 | Tests | 10 build tests in `tests/guest-content.test.mjs`. They cover negative, positive, inventory, fail-closed, idempotence and stale-file cases, and run on the real output plus throwaway copies of the repository. 1 gateway test in the local Workers runtime: old internal URLs return 404 with a session and 302/401 without one. | 🔵 |
+| 3 | Fail-closed guards | The build stops in these cases:<br/>• a manifest entry names a missing file, has an unknown audience or a glob;<br/>• the policy is not deny-by-default;<br/>• an essential page (LICENSE, coverage, Research 09, Beauty) is excluded;<br/>• **R1:** an entry is pending OWNER review (`review: "owner"`) but marked guest, a `review` value is unknown, or `owner-confirmed` is used without a valid `ownerConfirmed` date.<br/><br/>An **output tripwire** scans every generated file for infrastructure words such as `wrangler`, `cloudflare`, `workers.dev`, `VI-ATLAS-P2` and `private-access`; one hit fails the build.<br/><br/>**R1:** any failed build, at any step, leaves **no** `.site-dist`, neither the previous one nor a partial one. Unclassified inputs are excluded and named in a warning. | 🔵 |
+| 4 | Tests | 11 build tests in `tests/guest-content.test.mjs`. They cover negative, positive, inventory, fail-closed, idempotence and stale-file cases, and run on the real output plus throwaway copies of the repository. 1 gateway test in the local Workers runtime: old internal URLs return 404 with a session and 302/401 without one. | 🔵 |
 | 5 | Staging check after deploy | A plan only (section 7). It needs a separate OWNER GO for a gateway deploy. | 🟡 |
 
 ## 2. Content policy and file-by-file classification
@@ -91,6 +92,31 @@ The output tripwire covers everything in the first three rows as well. A build i
 - **Raw Markdown.** Raw Markdown is published only when the entry allows it (`raw: false` for provenance). The read page then omits its "Исходный Markdown" link.
 - **Stale files.** `.site-dist` is still removed and recreated on every build. A test plants stale internal files and checks that a rebuild removes them and is byte-identical.
 
+### 3.1 O1-R1: OWNER review gate and failed-build cleanup
+
+**Review gate (`scripts/guest-content.mjs`).** `loadGuestPolicy()` runs before anything is written and enforces these rules:
+
+| Entry | Result |
+|---|---|
+| no `review` | normal decision |
+| `review: "owner"` + `audience: "private"` | allowed: a pending decision stays private |
+| `review: "owner"` + `audience: "guest"` | **build fails**: a pending decision is never published, and never silently turned into a guest entry |
+| `review: "owner-confirmed"` | allowed only if the manifest's `ownerConfirmed` is a real `YYYY-MM-DD` date that survives a round-trip, so `2026-02-30` is rejected |
+| any other `review` value, including `""` | **build fails** |
+
+**Decision flow for a borderline file:**
+1. It is added with `review: "owner"` and `audience: "private"`.
+2. The OWNER decides.
+3. The entry becomes `review: "owner-confirmed"` with the chosen audience, and `ownerConfirmed` is set to the decision date.
+
+The 18 entries confirmed on 2026-10-27 are unchanged, and a test pins them: 9 guest and 9 private.
+
+**Cleanup (`scripts/build-site.mjs`).**
+- **Path checks first.** The output path checks now run before anything else.
+- **Old output removed.** The previous `.site-dist` is deleted before any input or manifest is read.
+- **Partial output removed.** An exit hook deletes `.site-dist` whenever the process ends without reaching the final `complete=true`, or with a non-zero code. This covers a manifest error, an unreadable input, an essential-page error after pages were written, and the tripwire.
+- **Deploys.** `scripts/deploy-staging.mjs` runs this build, and its failure stops the deploy. A failed build can therefore never be followed by a deploy of an older or half-written Atlas.
+
 ## 4. Before / after generated-site inventory
 
 | Measure | Before (`7784f26`) | After | Δ |
@@ -127,10 +153,12 @@ There are no other differences. Design, CSS, JS and the frontend are unchanged.
 
 | Check | Result |
 |---|---|
-| `npm test` (validator plus 16 suites) | **268 / 268** |
-| New build tests: manifest, negative, inventory, provenance, links, positive, new-doc fail-closed, tripwire fail-closed, manifest/essential fail-closed, idempotence and stale files | 10 / 10 |
+| `npm test` (validator plus 16 suites) | **269 / 269** |
+| Build tests, the 10 from P01:<br/>• manifest, negative, inventory, provenance, links and positive;<br/>• new-doc, tripwire and manifest/essential fail-closed;<br/>• idempotence and stale files. | 11 / 11 |
+| Build tests added or changed in R1:<br/>• **Pending OWNER review:** a newly listed `docs/borderline-candidate.md` with guest + `review: "owner"` fails the build and leaves no output. As private + `review: "owner"` it builds, and its marker appears nowhere. As guest + `owner-confirmed` it is published to read, raw, research and search, and the rest of the corpus is intact.<br/>• **Prior output:** each failure case starts from a sandbox that already holds a good build. There are 11 manifest and review cases, one unreadable input and the tripwire, and every one leaves no `.site-dist`.<br/>• **Pinned decisions:** the 18 OWNER-confirmed entries are pinned. | included above |
 | New gateway runtime test: 12 formerly published internal URLs return 404 with a session, as HTML and as `*/*`, with tiny bodies and `private, no-store`; without a session 302/401; guest raw Markdown is still served | 1 / 1 |
-| Mutation check: link filter, raw withholding, tripwire throw, unclassified warning, cleanup after a block, essential check, private raw, missing-file check | **8 / 8 killed** |
+| Mutation check, R1: pending-guest gate, unknown review, `ownerConfirmed` check, date round-trip, exit cleanup, initial clean, success flag | **7 / 7 killed** |
+| Mutation check, P01 re-run: link filter, raw withholding, tripwire throw, unclassified warning, essential check, private raw, missing-file check | **7 / 7 killed** (the eighth P01 mutation targeted the tripwire's own delete, which R1 replaced with the exit cleanup) |
 | `npm run staging:dry-run` | gateway and admin PASS; bundles built; nothing uploaded |
 | Secret and internal-text scan of the diff and of `.site-dist` | clean; output tripwire 0 hits |
 
@@ -170,7 +198,9 @@ flowchart TD
   F["Repository file"] --> Q1{"Listed in manifest?"}
   Q1 -->|"no"| EX["Excluded everywhere<br/>named in build warning"]
   Q1 -->|"private"| EX2["Excluded everywhere"]
-  Q1 -->|"guest"| Q2{"Kind"}
+  Q1 -->|"guest"| RV{"review: owner (pending)?<br/>unknown review? owner-confirmed<br/>without ownerConfirmed date?"}
+  RV -->|"yes"| FAIL["Build fails<br/>no .site-dist left (old or partial)"]
+  RV -->|"no"| Q2{"Kind"}
   Q2 -->|"Markdown"| P["read/ page + research list + search record"]
   P --> Q3{"raw: false?"}
   Q3 -->|"no"| R["also raw/ Markdown"]

@@ -6,6 +6,15 @@ import { loadGuestPolicy, unclassified, auditOutput } from './guest-content.mjs'
 
 export const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 export const out=path.join(root,'.site-dist');
+// Clean only the fixed, generated directory inside this checkout; never an arbitrary path.
+if(path.dirname(out)!==root || path.basename(out)!=='.site-dist')throw Error('Unsafe output path');
+if(fs.existsSync(out) && fs.lstatSync(out).isSymbolicLink())throw Error('Output must not be a symlink');
+// O1-R1: remove the previous output before anything can fail, and remove any
+// partial output if the build does not finish, so a failed build never
+// leaves a deployable .site-dist behind.
+fs.rmSync(out,{recursive:true,force:true});
+let complete=false;
+process.on('exit',code=>{if(!complete||code!==0)fs.rmSync(out,{recursive:true,force:true});});
 const read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const json=p=>JSON.parse(read(p));
 const modules=json('site/modules.json'),sem=json('data/vi-semantics.json');
@@ -62,10 +71,7 @@ function extras(id){
   return `<section class="interaction-lab" aria-labelledby="lab-title"><span class="eyebrow">ИНТЕРАКТИВНОЕ УПРАЖНЕНИЕ · ACTION</span><h2 id="lab-title">Один объект. Три состояния.</h2><div class="lab-object" data-phase="idle"><span class="lab-shape" aria-hidden="true">□</span><strong id="object-label">Новый объект</strong><span id="phase-label">Ожидает выбора</span></div><div class="lab-controls"><button id="select-object">1 · Выбрать</button><label>Подпись объекта<input id="object-input" value="Новый объект" maxlength="80" disabled></label><button id="apply-object" disabled>3 · Подтвердить</button><button id="reset-object" class="quiet">Сбросить</button></div><p id="lab-status" role="status">Выберите объект, чтобы перейти к редактированию.</p><noscript>Для интерактивного упражнения включите JavaScript. Текстовые материалы доступны без него.</noscript></section>${sectionHead('02 / ОПЕРАЦИИ','Как меняется знак')}<div class="context-grid">${transformations.map(t=>`<article class="info-card"><h3>${e(t.name_ru)}</h3>${badge(t.status)}<p>${e(t.operation_ru)}</p><p class="fine">${e(t.interpretation_ru)}</p></article>`).join('')}</div>`;
 }
 
-// Clean only the fixed, generated directory inside this checkout; never an arbitrary path.
-if(path.dirname(out)!==root || path.basename(out)!=='.site-dist')throw Error('Unsafe output path');
-if(fs.existsSync(out) && fs.lstatSync(out).isSymbolicLink())throw Error('Output must not be a symlink');
-fs.rmSync(out,{recursive:true,force:true});fs.mkdirSync(out,{recursive:true});
+fs.mkdirSync(out,{recursive:true});
 for(const f of ['style.css','app.js','favicon.svg'])write(f,read('site/'+f));
 for(const f of policy.assets){fs.mkdirSync(path.dirname(path.join(out,f)),{recursive:true});fs.copyFileSync(path.join(root,f),path.join(out,f));}
 for(const f of policy.raw)write('raw/'+f,read(f));
@@ -110,7 +116,8 @@ write('search-index.json',JSON.stringify(search));
 write('robots.txt','User-agent: *\nDisallow: /\n');
 // Fail closed: no infrastructure word may reach the output, whatever the manifest says.
 const leaks=auditOutput(out);
-if(leaks.length){fs.rmSync(out,{recursive:true,force:true});throw Error('Guest build blocked, internal content in output: '+leaks.map(l=>l.file).join(', '));}
+if(leaks.length)throw Error('Guest build blocked, internal content in output: '+leaks.map(l=>l.file).join(', '));
 const skipped=unclassified(root,policy);
 if(skipped.length)console.warn(`Guest content policy: ${skipped.length} unclassified file(s) excluded: ${skipped.join(', ')}`);
 console.log(`VI Atlas built: ${modules.length} modules, ${cases.length} cases, ${docs.length} documents, ${sources.length} sources, ${search.length} searchable records. Output: .site-dist`);
+complete=true;

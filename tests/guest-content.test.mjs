@@ -60,6 +60,12 @@ test('manifest: deny by default, every current input has a decision, internal cl
   for (const [file, entry] of Object.entries({ ...documents, ...rawEntries })) {
     if (/security|development|developer|contributor|design-process|repository/.test(entry.class)) assert.equal(entry.audience, 'private', `${file} (${entry.class})`);
   }
+  // The OWNER's 2026-10-27 decisions stay exactly as confirmed (18 entries).
+  assert.equal(policy.manifest.ownerConfirmed, '2026-10-27');
+  const confirmed = audience => Object.entries({ ...documents, ...rawEntries }).filter(([, e]) => e.review === 'owner-confirmed' && e.audience === audience).map(([f]) => f).sort();
+  assert.deepEqual(confirmed('guest'), ['docs/09-shape-grammar.md', 'docs/beauty-research.md', 'docs/coverage.md', 'docs/data-dictionary.md', 'docs/gacha-contexts.md', 'docs/history.md', 'docs/methodology.md', 'docs/provenance.md', 'docs/theory.md']);
+  assert.deepEqual(confirmed('private'), ['CONTRIBUTING.md', 'README.md', 'assets/manifest.json', 'assets/screenshots/README.md', 'schemas/cases.schema.json', 'schemas/observations.schema.json', 'schemas/symbols.schema.json', 'site/README.md', 'site/design-reference.md']);
+  assert.ok(!Object.values({ ...documents, ...rawEntries }).some(e => e.review === 'owner'), 'no decision is left pending');
   // Explicit paths only: no globs, folders or prefixes stand in for a decision.
   for (const file of [...Object.keys(documents), ...Object.keys(rawEntries)]) assert.doesNotMatch(file, /[*?[\]{}]|\/$/, file);
 });
@@ -161,34 +167,90 @@ test('fail closed: a new docs/*.md is excluded everywhere until the manifest nam
   }
 });
 
-test('fail closed: infrastructure text in a guest file blocks the build and leaves no output', () => {
+// A sandbox that already holds a good, deployable build, so a failure case
+// proves the old output is removed too, not only that no new one appears.
+function sandboxWithOutput() {
   const dir = sandbox();
-  fs.appendFileSync(path.join(dir, 'docs/theory.md'), '\n\nDeploy with wrangler to workers.dev.\n');
   const result = build(dir);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Guest build blocked, internal content in output: .*read\/docs\/theory\.html/);
-  assert.ok(!fs.existsSync(path.join(dir, '.site-dist')), 'a blocked build leaves nothing to deploy');
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(fs.existsSync(path.join(dir, '.site-dist', 'index.html')), 'prior output present');
+  return dir;
+}
+const manifestPath = dir => path.join(dir, 'site/guest-content-manifest.json');
+const editManifest = (dir, change) => {
+  const manifest = JSON.parse(fs.readFileSync(manifestPath(dir), 'utf8'));
+  change(manifest);
+  fs.writeFileSync(manifestPath(dir), JSON.stringify(manifest));
+};
+function assertFailedWithoutOutput(dir, error, name) {
+  const result = build(dir);
+  assert.notEqual(result.status, 0, name);
+  assert.match(result.stderr, error, name);
+  assert.ok(!fs.existsSync(path.join(dir, '.site-dist')), `${name}: a failed build must leave no .site-dist (old or partial)`);
+}
+
+test('fail closed: infrastructure text in a guest file blocks the build and removes the previous output', () => {
+  const dir = sandboxWithOutput();
+  fs.appendFileSync(path.join(dir, 'docs/theory.md'), '\n\nDeploy with wrangler to workers.dev.\n');
+  assertFailedWithoutOutput(dir, /Guest build blocked, internal content in output: .*read\/docs\/theory\.html/, 'tripwire');
   assert.ok(OUTPUT_TRIPWIRE.test('VI-ATLAS-P2.7') && !OUTPUT_TRIPWIRE.test('access-key ammo armor'), 'tripwire spares research words');
 });
 
-test('fail closed: a broken manifest or an excluded essential page stops the build', () => {
+test('fail closed: a broken manifest, review gate or excluded essential page stops the build and removes the previous output', () => {
+  const dir = sandboxWithOutput();
+  const original = fs.readFileSync(manifestPath(dir), 'utf8');
   const cases = [
     ['missing file', m => { m.documents['docs/not-there.md'] = { audience: 'guest', reason: 'x' }; }, /does not exist/],
     ['unknown audience', m => { m.documents['docs/theory.md'].audience = 'public'; }, /audience guest or private/],
     ['glob', m => { m.documents['docs/*.md'] = { audience: 'guest', reason: 'x' }; }, /invalid path/],
     ['not deny-by-default', m => { m.policy = 'allow'; }, /deny-by-default/],
+    ['unknown review value', m => { m.documents['docs/theory.md'].review = 'approved'; }, /unknown review "approved"/],
+    ['empty review value', m => { m.documents['docs/theory.md'].review = ''; }, /unknown review ""/],
+    ['guest entry pending OWNER review', m => { m.documents['docs/theory.md'].review = 'owner'; }, /docs\/theory\.md is pending OWNER review and cannot be guest-visible/],
+    ['owner-confirmed without a date', m => { delete m.ownerConfirmed; }, /owner-confirmed but ownerConfirmed is not a valid YYYY-MM-DD date/],
+    ['owner-confirmed with an impossible date', m => { m.ownerConfirmed = '2026-02-30'; }, /ownerConfirmed is not a valid/],
+    ['owner-confirmed with a non-date', m => { m.ownerConfirmed = 'yes'; }, /ownerConfirmed is not a valid/],
+    // Fails halfway, after pages were written: the partial output goes too.
     ['essential page excluded', m => { m.documents['LICENSE.md'].audience = 'private'; }, /Essential page is not guest-visible: LICENSE\.md/],
   ];
   for (const [name, change, error] of cases) {
-    const dir = sandbox();
-    const file = path.join(dir, 'site/guest-content-manifest.json');
-    const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
-    change(manifest);
-    fs.writeFileSync(file, JSON.stringify(manifest));
-    const result = build(dir);
-    assert.notEqual(result.status, 0, name);
-    assert.match(result.stderr, error, name);
+    editManifest(dir, change);
+    assertFailedWithoutOutput(dir, error, name);
+    fs.writeFileSync(manifestPath(dir), original);
+    assert.equal(build(dir).status, 0, `${name}: restored manifest builds again`);
   }
+  fs.writeFileSync(path.join(dir, 'data/cases.json'), '{ not json');
+  assertFailedWithoutOutput(dir, /JSON/, 'unreadable input before the policy loads');
+});
+
+test('OWNER review gate: a newly listed borderline document is published only once OWNER-confirmed', () => {
+  const dir = sandboxWithOutput();
+  const out = path.join(dir, '.site-dist');
+  const file = 'docs/borderline-candidate.md';
+  const marker = 'o1r1-borderline-marker-' + crypto.randomBytes(6).toString('hex');
+  fs.writeFileSync(path.join(dir, file), `# Borderline candidate ${marker}\n\nResearch draft ${marker}.\n`);
+  const entry = review => ({ audience: 'guest', class: 'research', review, reason: 'borderline research draft' });
+
+  // Pending + guest: the build fails and nothing deployable is left.
+  editManifest(dir, m => { m.documents[file] = entry('owner'); });
+  assertFailedWithoutOutput(dir, /docs\/borderline-candidate\.md is pending OWNER review and cannot be guest-visible/, 'pending guest');
+
+  // Pending + private: allowed, builds, and the file is nowhere in the output.
+  editManifest(dir, m => { m.documents[file] = { ...entry('owner'), audience: 'private' }; });
+  let result = build(dir);
+  assert.equal(result.status, 0, result.stderr);
+  for (const f of outputFiles(out)) assert.ok(!fs.readFileSync(path.join(out, f), 'utf8').includes(marker), `${f} holds the pending document`);
+
+  // OWNER-confirmed guest: published in every guest form; the corpus is intact.
+  editManifest(dir, m => { m.documents[file] = entry('owner-confirmed'); });
+  result = build(dir);
+  assert.equal(result.status, 0, result.stderr);
+  const files = outputFiles(out);
+  assert.ok(files.includes('read/docs/borderline-candidate.html') && files.includes('raw/' + file));
+  assert.ok(fs.readFileSync(path.join(out, 'research.html'), 'utf8').includes('href="/read/docs/borderline-candidate.html"'));
+  const index = JSON.parse(fs.readFileSync(path.join(out, 'search-index.json'), 'utf8'));
+  assert.ok(index.some(r => r.url === '/read/docs/borderline-candidate.html' && r.text.includes(marker)));
+  assert.deepEqual(files.filter(f => f.startsWith('read/')), [...policy.docs, file].map(f => docUrl(f).slice(1)).sort());
 });
 
 test('idempotent build with no stale files: a rebuild removes old internal output and is byte-identical', () => {

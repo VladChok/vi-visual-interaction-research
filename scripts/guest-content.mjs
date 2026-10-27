@@ -20,12 +20,26 @@ function fail(message) {
   throw new Error('guest content policy: ' + message);
 }
 
-function checkEntries(root, section, entries) {
+// OWNER review gate. "owner": a borderline decision still waiting for the
+// OWNER; it may only be private, never published. "owner-confirmed": the
+// OWNER decided, and the manifest must carry the date (ownerConfirmed).
+const REVIEWS = new Set(['owner', 'owner-confirmed']);
+
+function isDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function checkEntries(root, section, entries, manifest) {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) fail(`"${section}" must be an object`);
   for (const [file, entry] of Object.entries(entries)) {
     if (!SAFE_PATH.test(file) || file.includes('..')) fail(`${section}: invalid path ${file}`);
     if (!entry || !AUDIENCES.has(entry.audience)) fail(`${section}: ${file} needs audience guest or private`);
     if (typeof entry.reason !== 'string' || !entry.reason.trim()) fail(`${section}: ${file} needs a reason`);
+    if ('review' in entry && !REVIEWS.has(entry.review)) fail(`${section}: ${file} has unknown review "${entry.review}" (owner or owner-confirmed)`);
+    if (entry.review === 'owner' && entry.audience === 'guest') fail(`${section}: ${file} is pending OWNER review and cannot be guest-visible`);
+    if (entry.review === 'owner-confirmed' && !isDate(manifest.ownerConfirmed)) fail(`${section}: ${file} is owner-confirmed but ownerConfirmed is not a valid YYYY-MM-DD date`);
     if ('raw' in entry && typeof entry.raw !== 'boolean') fail(`${section}: ${file} raw must be true or false`);
     if (!fs.existsSync(path.join(root, file))) fail(`${section}: ${file} does not exist`);
   }
@@ -34,8 +48,8 @@ function checkEntries(root, section, entries) {
 export function loadGuestPolicy(root, manifestFile = MANIFEST) {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, manifestFile), 'utf8'));
   if (manifest.policy !== 'deny-by-default') fail('policy must be deny-by-default');
-  checkEntries(root, 'documents', manifest.documents);
-  checkEntries(root, 'raw', manifest.raw);
+  checkEntries(root, 'documents', manifest.documents, manifest);
+  checkEntries(root, 'raw', manifest.raw, manifest);
   for (const file of Object.keys(manifest.documents)) if (!file.endsWith('.md')) fail(`documents: ${file} is not Markdown`);
   for (const file of Object.keys(manifest.raw)) if (!/\.(json|csv|txt)$/.test(file)) fail(`raw: ${file} is not JSON, CSV or text`);
 
