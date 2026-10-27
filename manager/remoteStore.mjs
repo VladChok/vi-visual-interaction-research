@@ -124,11 +124,17 @@ export function createRemoteAdminStore({ baseUrl, token, serviceCredentials, fet
       return expect(await call('POST', userPath(userId) + '/reset-device', {}));
     },
 
-    async replaceKey(userId, { ttlSeconds = null } = {}) {
-      const state = expect(await call('GET', userPath(userId)));
-      if (state.ok === false) return state;
+    // expectedKeyVersion (P2.6-R1) is the version the OWNER saw; only when it
+    // is absent is the current one read first.
+    async replaceKey(userId, { ttlSeconds = null, expectedKeyVersion } = {}) {
+      let version = expectedKeyVersion;
+      if (version === undefined) {
+        const state = expect(await call('GET', userPath(userId)));
+        if (state.ok === false) return state;
+        version = state.user.keyVersion;
+      }
       const replaced = expect(await call('POST', userPath(userId) + '/replace-key', {
-        expectedKeyVersion: state.user.keyVersion,
+        expectedKeyVersion: version,
         ...(ttlSeconds === null ? {} : { keyTtlSeconds: ttlSeconds }),
       }));
       if (replaced.ok === false) return replaced;

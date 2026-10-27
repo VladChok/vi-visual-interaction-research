@@ -502,6 +502,30 @@ test('P2.6 4. revoking the key or replacing it ends the session at once; the new
   assert.equal(await stub.validateSession(next.sessionToken), null);
 });
 
+test('P2.6-R1 rollback compatibility: P2.6 writes only the pre-P2.6 schema and statuses, and stores every session deadline at or before its key deadline', async () => {
+  const { userId, stub, rawKey } = await createUser('CLOCKED_USER', { keyTtlSeconds: 600 });
+  const login = await stub.authenticate(rawKey, null);
+  await stub.advanceClock(5 * MINUTE);
+  assert.ok(await stub.validateSession(login.sessionToken));
+  await stub.advanceClock(6 * MINUTE);
+  assert.equal(await stub.validateSession(login.sessionToken), null);
+
+  const sql = await storageFor('CLOCKED_USER', userId);
+  const columns = async (table) => (await sql.exec(`SELECT name FROM pragma_table_info('${table}') ORDER BY cid`)).map(r => r.name);
+  // The exact columns the pre-P2.6 code (base 09aeb59) reads and writes; schema.mjs is unchanged by P2.6, so no migration either way.
+  assert.deepEqual(await columns('key'), ['key_id', 'version', 'digest', 'status', 'claimed_at', 'expires_at', 'created_at']);
+  assert.deepEqual(await columns('session'), ['session_id', 'digest', 'device_id', 'status', 'created_at', 'last_seen_at', 'expires_at']);
+  for (const { status } of await sql.exec('SELECT DISTINCT status FROM key')) assert.ok(['unused', 'claimed', 'revoked', 'expired'].includes(status), status);
+  for (const { status } of await sql.exec('SELECT DISTINCT status FROM session')) assert.ok(['active', 'replaced', 'revoked', 'expired', 'logged_out'].includes(status), status);
+
+  // The pre-P2.6 validateSession ends a session when now > session.expires_at.
+  // Because P2.6 stores that deadline capped at the key's, a session opened
+  // under P2.6 dies at the key deadline under the old code as well.
+  const [{ expires_at: keyDeadline }] = await deadlines('CLOCKED_USER', userId);
+  const [session] = await sessions('CLOCKED_USER', userId);
+  assert.ok(session.expires_at <= keyDeadline, 'stored session deadline never past the key deadline');
+});
+
 test('missing ROUTING_SECRET fails closed', async () => {
   await server.update({ root, workers: [{ configPath: CONFIG, secrets: {} }] });
   worker = server.getWorker();

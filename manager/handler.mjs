@@ -293,13 +293,18 @@ async function routeApi(url, request, store) {
     }
 
     if (action === 'replace-key') {
-      // The local store needs the version it is replacing (compare-and-swap,
-      // F01); the DO adapter reads and passes it itself. ttlSeconds (P2.6)
-      // can only shorten an inherited deadline, in both stores (M-06).
+      // Compare-and-swap on the key version (F01). P2.6-R1: the page sends
+      // the version the OWNER saw, so a stale or repeated attempt is refused
+      // with 409 version_conflict instead of rotating again. Without one, the
+      // local store's current version is used and the DO adapter reads its
+      // own. ttlSeconds (P2.6) can only shorten an inherited deadline (M-06).
       const ttlSeconds = parseKeyTtl(body.keyTtlSeconds);
       if (ttlSeconds === INVALID_TTL) return json({ error: 'invalid_ttl' }, 400);
-      const current = typeof store.getUser === 'function' ? await store.getUser(userId) : null;
-      const result = await store.replaceKey(userId, { ...(current ? { expectedKeyVersion: current.keyVersion } : {}), ttlSeconds });
+      const seen = body.expectedKeyVersion;
+      if (seen !== undefined && !(Number.isInteger(seen) && seen > 0)) return json({ error: 'invalid_version' }, 400);
+      const current = seen === undefined && typeof store.getUser === 'function' ? await store.getUser(userId) : null;
+      const expectedKeyVersion = seen ?? current?.keyVersion;
+      const result = await store.replaceKey(userId, { ...(expectedKeyVersion !== undefined ? { expectedKeyVersion } : {}), ttlSeconds });
       if (!result.ok) {
         // Local store reports `reason`, the DO adapter `error` (M-06: an
         // expired key is never silently re-issued).

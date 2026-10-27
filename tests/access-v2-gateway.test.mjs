@@ -524,6 +524,31 @@ test('P2.6 3. an Atlas response can never pick the login nonce policy', async ()
   assert.equal(asset.headers.get('content-security-policy'), ATLAS_CSP);
 });
 
+test('P2.6-R1 runbook S2: anonymous HEAD /style.css (curl -I, Accept */*) → 401; HTML navigation → 302 /login; /login → 200 nonce CSP; hardened every time', async () => {
+  const { ATLAS_CSP } = await import('../worker/v2/gateway.mjs');
+  const head = await get('/style.css', { method: 'HEAD', accept: '*/*' });
+  assert.equal(head.status, 401);
+  assertHardened(head, 'HEAD /style.css', { csp: ATLAS_CSP });
+  assert.equal(await head.text(), '');
+
+  const headNoAccept = await server.fetch(ORIGIN + '/style.css', { method: 'HEAD', redirect: 'manual' });
+  assert.equal(headNoAccept.status, 401, 'no Accept header at all is not HTML either');
+
+  for (const p of ['/', '/style.css', '/modules/color.html']) {
+    const nav = await get(p, { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' });
+    assert.equal(nav.status, 302, p);
+    assert.equal(nav.headers.get('location'), ORIGIN + '/login');
+    assertHardened(nav, 'GET ' + p, { csp: ATLAS_CSP });
+    await assertDenied(nav, [302]);
+  }
+
+  const login = await get('/login');
+  assert.equal(login.status, 200);
+  assert.match(login.headers.get('content-security-policy'), /^default-src 'none'; script-src 'nonce-[^']+'; style-src 'nonce-[^']+'/);
+  assertHardened(login, 'GET /login');
+  await login.text();
+});
+
 // The tests below reconfigure the harness, so they run last.
 
 test('12. an expired (idle) session closes access', async () => {

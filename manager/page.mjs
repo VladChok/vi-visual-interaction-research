@@ -3,6 +3,8 @@
 // status glyphs only (not a redefinition of VI MASTER):
 //   green = active/confirmed, yellow = unused/attention,
 //   red = revoked/destructive, blue = control/navigation, orange = edit/change.
+import { createMutationRunner } from './mutationRunner.mjs';
+
 const escapeText = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // Same alphabet the CSP grammar allows for a nonce-source (base64/base64url).
@@ -46,6 +48,8 @@ button:disabled,select:disabled,input:disabled{opacity:.45;cursor:not-allowed}
 #status.ok{color:var(--green)}
 #status.fail{color:var(--red)}
 #status.work{color:var(--blue)}
+#reconcile{border-color:var(--red)}
+#reconcile p{margin:0 0 8px;font-size:.85rem}
 #login-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 #login-token{min-width:280px}
 /* Narrow viewports: each user row becomes a vertical card. Explicit ARIA
@@ -86,6 +90,12 @@ thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);
   <button type="button" id="logout">Sign out</button>
   <p id="status" role="status" aria-live="polite"></p>
 </div>
+<div class="panel" id="reconcile" hidden>
+  <p><strong>Result unknown — locked.</strong> <span id="reconcile-what"></span> It is not repeated automatically.</p>
+  <p class="muted">1. Check the current state (read-only). 2. Decide what to do. 3. Unlock.</p>
+  <button type="button" id="reconcile-check">Check state (read-only)</button>
+  <button type="button" id="reconcile-ack" disabled>I have checked — unlock</button>
+</div>
 <div class="panel">
   <form id="create-form">
     <label>Label <input id="create-label" required placeholder="owner-laptop"></label>
@@ -115,15 +125,23 @@ thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);
 // sessionStorage or a cookie. Reloading the page signs out.
 let TOKEN = '';
 
+// P2.6-R1: a failure is 'refused' when the Manager answered 4xx (confirmed:
+// nothing happened) and 'unknown' when the request may have been carried out
+// (network error after sending, or a 5xx from the Manager / Admin backend).
 async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    ...opts,
-    cache: 'no-store',
-    headers: { 'content-type': 'application/json', 'x-owner-token': TOKEN, ...(opts.headers || {}) },
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      ...opts,
+      cache: 'no-store',
+      headers: { 'content-type': 'application/json', 'x-owner-token': TOKEN, ...(opts.headers || {}) },
+    });
+  } catch {
+    throw Object.assign(new Error('network_error'), { kind: 'unknown' });
+  }
   const body = await res.json().catch(() => ({}));
   if (res.status === 403 && body.error === 'forbidden_token') signOut('Session ended — enter the token again.');
-  if (!res.ok) throw new Error(body.error || ('http_' + res.status));
+  if (!res.ok) throw Object.assign(new Error(body.error || ('http_' + res.status)), { kind: res.status >= 500 ? 'unknown' : 'refused' });
   return body;
 }
 
@@ -187,7 +205,6 @@ function sessionBadge(session) {
 // P2.6: a user is named by label AND short id; labels shared by several users
 // are flagged, and every confirmation names the exact target.
 let USERS = [];
-let BUSY = false;
 
 const shortId = (userId) => '#' + String(userId).slice(0, 8);
 const when = (iso) => (iso ? new Date(iso).toLocaleString() : '—');
@@ -214,11 +231,54 @@ function setStatus(kind, text) {
   el.textContent = text;
 }
 
-function setBusy(on) {
-  BUSY = on;
+// The reconcile panel and the key box's Close stay usable while locked.
+function setLocked(on) {
   for (const el of document.querySelectorAll('#dashboard button, #dashboard input, #dashboard select')) {
-    if (el.id !== 'create-dismiss') el.disabled = on;
+    if (el.id !== 'create-dismiss' && !el.closest('#reconcile')) el.disabled = on;
   }
+}
+
+${createMutationRunner.toString()}
+
+const runner = createMutationRunner({
+  api, refresh, setLocked, setStatus, explain,
+  confirm: (question) => confirm(question),
+  notify: (u) => {
+    document.getElementById('reconcile').hidden = !u;
+    document.getElementById('reconcile-what').textContent = u ? u.op.what : '';
+    document.getElementById('reconcile-ack').disabled = !(u && u.checked);
+  },
+});
+
+document.getElementById('reconcile-check').addEventListener('click', () => runner.reconcile());
+document.getElementById('reconcile-ack').addEventListener('click', () => runner.acknowledge());
+
+const findRow = (userId) => USERS.find(r => r.user.userId === userId);
+const liveKey = (row) => row.keys.find(k => k.status === 'unused' || k.status === 'claimed');
+
+function describeRow(row) {
+  const key = liveKey(row);
+  return who(row.user) + ' is ' + row.user.status + '; key ' + (key ? 'v' + row.user.keyVersion + ' ' + key.status : 'none live') +
+    '; session ' + (row.session ? row.session.status : 'none') + '; device ' + (row.device ? 'claimed' : 'unclaimed') + '.';
+}
+
+// Replace: did the rotation happen? Compares with the version the OWNER saw.
+function describeReplace(userId, before) {
+  const row = findRow(userId);
+  if (!row) return 'The user is no longer listed.';
+  if (row.user.keyVersion > before.keyVersion) {
+    return 'A replacement DID happen: ' + who(row.user) + ' is now on key v' + row.user.keyVersion + ' (was v' + before.keyVersion + '). ' +
+      'Its raw key never reached this page and cannot be shown again; the previous key no longer works. ' +
+      'Replacing again would be a new rotation — do it only deliberately.';
+  }
+  return 'No replacement happened: ' + who(row.user) + ' is still on key v' + row.user.keyVersion + '; the current key still works.';
+}
+
+function describeCreate(label, before) {
+  const fresh = USERS.filter(u => sameLabel(u.user.label, label) && !before.userIds.includes(u.user.userId));
+  if (!fresh.length) return 'No user "' + label + '" was created.';
+  return 'A user WAS created: ' + fresh.map(u => who(u.user)).join(', ') + '. Its key never reached this page; ' +
+    'use Replace key deliberately to issue one, or Disable the user.';
 }
 
 function keyTtl() {
@@ -268,7 +328,7 @@ async function refresh() {
       act(u, 'status', u.status === 'active' ? 'Disable' : 'Enable', { status: u.status === 'active' ? 'disabled' : 'active' })));
     rows.appendChild(tr);
   }
-  if (BUSY) setBusy(true);
+  setLocked(runner.locked());
 }
 
 function actionButton(label, cls, onClick) {
@@ -280,29 +340,40 @@ function actionButton(label, cls, onClick) {
   return b;
 }
 
-// One operation at a time: the confirmation dialog swallows a double click,
-// controls stay disabled until the request and the refresh finish, and the
-// server answers 409 busy to anything that still slips through.
-async function act(user, action, verb, body = {}) {
-  if (BUSY) return;
-  if (!confirm(verb + ' ' + who(user) + '?')) return;
-  setBusy(true);
-  setStatus('work', 'Working: ' + verb.toLowerCase() + ' ' + who(user) + ' …');
-  try {
-    const result = await api('/api/users/' + encodeURIComponent(user.userId) + '/' + action, { method: 'POST', body: JSON.stringify(body) });
-    if (action === 'replace-key' && result.rawKey) {
-      showRawKey(result.rawKey, user);
-      setStatus('ok', 'Done: new key for ' + who(user) + ' — save it now, it is shown once. ' +
-        (result.key && result.key.expiresAt ? 'Expires ' + when(result.key.expiresAt) + '.' : 'No expiry.'));
-    } else {
-      setStatus('ok', 'Done: ' + verb.toLowerCase() + ' ' + who(user) + '.');
-    }
-  } catch (e) {
-    setStatus('fail', explain(e.message));
-  } finally {
-    setBusy(false);
-    try { await refresh(); } catch {}
-  }
+// One operation at a time (manager/mutationRunner.mjs): the confirmation
+// dialog swallows a double click, every control stays disabled until the
+// request AND the refresh have finished, the server answers 409 busy to
+// anything that still slips through, and Replace carries the key version the
+// OWNER saw, so a stale second attempt is refused (409 version_conflict).
+function act(user, action, verb, body = {}) {
+  const row = findRow(user.userId);
+  const before = row ? { keyVersion: row.user.keyVersion } : null;
+  const payload = action === 'replace-key' && before ? { ...body, expectedKeyVersion: before.keyVersion } : body;
+  return runner.mutate({
+    question: verb + ' ' + who(user) + '?',
+    working: 'Working: ' + verb.toLowerCase() + ' ' + who(user) + ' …',
+    what: verb + ' ' + who(user) + '.',
+    path: '/api/users/' + encodeURIComponent(user.userId) + '/' + action,
+    body: payload,
+    before,
+    // A conflict can be this very request, resent by the browser after its
+    // answer was lost: never read it as "nothing happened".
+    reconcileOn: action === 'replace-key' ? ['version_conflict'] : [],
+    describe: (b) => {
+      if (action === 'replace-key' && b) return describeReplace(user.userId, b);
+      const now = findRow(user.userId);
+      return now ? 'Now: ' + describeRow(now) : 'The user is no longer listed.';
+    },
+    done: (result) => {
+      if (action === 'replace-key' && result.rawKey) {
+        showRawKey(result.rawKey, user);
+        setStatus('ok', 'Done: new key for ' + who(user) + ' — save it now, it is shown once. ' +
+          (result.key && result.key.expiresAt ? 'Expires ' + when(result.key.expiresAt) + '.' : 'No expiry.'));
+      } else {
+        setStatus('ok', 'Done: ' + verb.toLowerCase() + ' ' + who(user) + '.');
+      }
+    },
+  });
 }
 
 function showRawKey(rawKey, user) {
@@ -318,27 +389,29 @@ document.getElementById('create-dismiss').addEventListener('click', () => {
   document.getElementById('create-keybox').classList.remove('show');
 });
 
-document.getElementById('create-form').addEventListener('submit', async (e) => {
+document.getElementById('create-form').addEventListener('submit', (e) => {
   e.preventDefault();
-  if (BUSY) return;
+  if (runner.locked()) return;
   const label = document.getElementById('create-label').value.trim();
   document.getElementById('create-error').textContent = '';
-  const sharing = USERS.filter(u => sameLabel(u.user.label, label)).length;
-  if (sharing && !confirm('The label "' + label + '" is already used by ' + sharing + ' user(s). Create another user with it?')) return;
-  setBusy(true);
-  setStatus('work', 'Working: creating "' + label + '" …');
-  try {
-    const result = await api('/api/users', { method: 'POST', body: JSON.stringify({ label, keyTtlSeconds: keyTtl() }) });
-    showRawKey(result.rawKey, result.user);
-    document.getElementById('create-label').value = '';
-    setStatus('ok', 'Done: created ' + who(result.user) + ' — save the key now, it is shown once.');
-  } catch (err) {
-    document.getElementById('create-error').textContent = explain(err.message);
-    setStatus('fail', explain(err.message));
-  } finally {
-    setBusy(false);
-    try { await refresh(); } catch {}
-  }
+  const sharing = USERS.filter(u => sameLabel(u.user.label, label));
+  runner.mutate({
+    question: sharing.length ? 'The label "' + label + '" is already used by ' + sharing.length + ' user(s). Create another user with it?' : null,
+    working: 'Working: creating "' + label + '" …',
+    what: 'Create "' + label + '".',
+    path: '/api/users',
+    body: { label, keyTtlSeconds: keyTtl() },
+    before: { userIds: sharing.map(u => u.user.userId) },
+    reconcileOn: ['already_created', 'creation_incomplete'],
+    describe: (b) => describeCreate(label, b),
+    done: (result) => {
+      showRawKey(result.rawKey, result.user);
+      document.getElementById('create-label').value = '';
+      setStatus('ok', 'Done: created ' + who(result.user) + ' — save the key now, it is shown once.');
+    },
+  }).then((outcome) => {
+    if (outcome.kind === 'refused') document.getElementById('create-error').textContent = explain(outcome.error);
+  });
 });
 
 function escapeHtml(s) {

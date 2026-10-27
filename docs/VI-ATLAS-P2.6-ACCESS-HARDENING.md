@@ -2,9 +2,10 @@
 
 **Scope:** STAGING DEVELOPMENT · code and tests only · no deploy, no merge
 **Base:** `09aeb59331b285c7c3401bdd69dd61f5cee796b6` (`docs(access): add P2.5-R1 key rotation result`)
-**Branch:** `feature/private-access-p2-6-hardening` · Draft PR to `main`
+**Branch:** `feature/private-access-p2-6-hardening` · **Draft PR #1**, base **`feature/private-access-p2-5-manager-csp`** (stacked: its tip is the base `09aeb59`, so the PR diff is exactly P2.6; `main` does not yet contain the P2.x chain)
 **Date:** 2026-10-27
-**Result:** 🔵 **READY FOR FRIDAY REVIEW**. All four tasks are implemented. `npm test` passes 230 of 230 (212 existing, 18 new). All 66 Atlas pages load under the new CSP with 0 violations.
+**Revision:** P2.6-R1. These review fixes cover Manager mutation safety (section 4.1), the corrected staging runbook and the rollback conditions (section 8), and the base branch (header and section 7.2).
+**Result:** 🔵 **READY FOR FRIDAY RE-REVIEW**. `npm test` passes 246 of 246 (212 from before P2.6, 18 added in P2.6, 16 added in R1). All 66 Atlas pages load under the new CSP with 0 violations.
 
 No raw key, cookie, session or device token, owner token, Authorization header, account ID or e-mail appears here. No live staging key, session, user or device was read, created or changed. Every test ran locally: Wrangler's local runtime (Miniflare / workerd), in-memory stores, and throwaway values minted per run.
 
@@ -23,8 +24,9 @@ No raw key, cookie, session or device token, owner token, Authorization header, 
 |---|---|---|---|
 | 1 | Key TTL | A session can never outlive its key. Its absolute deadline is capped at the key's deadline at login. Every session check also requires the user's one live key to be `claimed` and unexpired; an expired key is marked `expired` and the session ends. Replace-key now takes an optional TTL, which can only shorten or set a deadline, never extend it (M-06). TTL is bounded at 1 s … 365 d. | 🔵 |
 | 2 | Security headers | A strict Atlas CSP is sent on every gateway response; the login page gets its own nonce CSP. The gateway also sends `X-Frame-Options`, COOP, CORP, `Permissions-Policy` and HSTS (1 year, no `includeSubDomains`/`preload`). Static Assets stay behind the session gate, as before. | 🔵 |
-| 3 | Access Manager UX | Busy lock: one change at a time, client-side and server-side (409 `busy`). A key-lifetime selector. Rows show a short id, `createdAt`, a "same label" badge, the key version and expiry. Each action asks for confirmation and names its exact target. A status region shows working / done / failed and replaces `alert()`. | 🔵 |
-| 4 | Regression tests | 18 new tests in DO, Admin, Gateway, Manager and the local store. The existing 212 pass unchanged, and the new tests were mutation-checked. | 🔵 |
+| 3 | Access Manager UX | Busy lock: one change at a time, client-side and server-side (409 `busy`). **R1:** the lock is held until the refresh ends; Replace carries the version the OWNER saw; an unknown outcome is never retried and requires a read-only check plus an explicit unlock. A key-lifetime selector. Rows show a short id, `createdAt`, a "same label" badge, the key version and expiry. Each action asks for confirmation and names its exact target. A status region shows working / done / failed and replaces `alert()`. | 🔵 |
+| 4 | Regression tests | 18 P2.6 tests and 16 R1 tests in DO, Admin, Gateway, Manager, the local store and the rollback check. The existing 212 pass unchanged, and the new tests were mutation-checked. | 🔵 |
+| R1 | Runbook and rollback | S2 now lists the correct anonymous responses (401 / 302 / 200), pinned by a test. Section 8.3 states the rollback conditions, backed by a read-only pre-rollback check (`scripts/rollback-check.mjs`). | 🔵 |
 
 **Live key v3 (`gGeQ…`) is unaffected.** It has no expiry (`expires_at` null) and is `claimed`, so it passes the new live-key check. It needs no migration. Sessions opened with it keep the normal 12 h absolute / 30 min idle limits.
 
@@ -97,12 +99,45 @@ No Atlas content, design or 3D composition was changed. `.site-dist` is a build 
 
 ## 4. Task 3 — Access Manager UX (`manager/page.mjs`, `manager/handler.mjs`)
 
-- **Double-click protection**, in three layers:
-  1. Each Create, Replace and row action first opens a confirmation dialog that names the target. Being modal, it swallows a second click.
-  2. All dashboard controls stay disabled until the request and the refresh finish.
-  3. The server allows one state-changing `/api/*` call at a time per Manager process. A concurrent one gets 409 `busy`. Reads and `/api/login` are never blocked, and the lock is released in `finally`.
-  - Across processes, the existing safeguards still apply: compare-and-swap on replace, and one `requestId` per create.
-  - **Verified** in a local browser smoke test (throwaway in-memory store): a double submit of Create made exactly one user; a double click on Replace asked once and replaced once.
+### 4.1 Mutation safety (P2.6-R1)
+
+The first P2.6 version released its lock *before* the follow-up `refresh()`, which FRIDAY flagged. Every mutation now goes through one runner, `manager/mutationRunner.mjs`. The page embeds this function **by its source**, and the tests import the same code, so the tested code is the code that runs.
+
+- **Lock:**
+  - The lock is taken before the request and released only after the follow-up `GET /api/state` has finished, even when that refresh fails.
+  - While it is held, every Create, Replace and row action returns at once and sends nothing. Rows rebuilt during the refresh come back locked.
+- **Two layers behind the lock:**
+  1. Each action opens a confirmation dialog that names its target. The dialog is modal, so it swallows a double click.
+  2. The server allows one state-changing call at a time per Manager process; a second one gets 409 `busy`.
+- **Stale or repeated Replace:**
+  - The page sends the key version the OWNER *saw* (`expectedKeyVersion`). The Manager passes it to the compare-and-swap, and the DO adapter uses it without re-reading state.
+  - A second attempt based on the same view is refused with 409 `version_conflict`. It mints no key, and the page locks for a check (see below).
+  - An invalid version gets 400 `invalid_version`.
+- **Confirmed refusal vs. unknown outcome:**
+  - `api()` marks a 4xx as **refused**: the Manager answered and nothing happened. This covers `busy`, `version_conflict`, `invalid_ttl` and `key_expired`.
+  - A network error after sending, or a 5xx, is **unknown**: the Admin Worker may already have acted.
+  - A refused operation only shows its message, and the controls unlock after the refresh.
+  - **Exception, found in the browser smoke test:** after the connection dropped *after* the server had acted, Chrome **resent the POST on its own**. The first request rotated the key (v1 → v2). The resent copy carried the version the OWNER saw (v1), so the compare-and-swap refused it with 409 `version_conflict`, and there was no second rotation.
+    - Read as a plain refusal, that 409 would have told the OWNER "nothing happened" while their raw key was lost.
+    - So `version_conflict` on Replace, and `already_created` / `creation_incomplete` on Create, count as **unknown**: they can be the browser's own resend of a request that succeeded.
+- **Unknown outcome:**
+  - Nothing is retried automatically. All mutations stay **locked**, and a red panel shows what was attempted.
+  - The OWNER must first run **Check state (read-only)**, which is a plain `GET /api/state` and sends no mutation.
+  - For **Replace**, the check compares the key version before and after:
+    - *"A replacement DID happen: now v(N+1); its raw key never reached this page and cannot be shown again; the previous key no longer works; replacing again would be a new rotation — only deliberately"*, or
+    - *"No replacement happened: still vN"*.
+  - For **Create**, the check lists any user with that label that was not there before.
+  - Only then is **I have checked — unlock** enabled. Unlocking is the OWNER's explicit decision, and a failed check keeps the lock.
+- **Server lock:** unchanged. Reads and `/api/login` are never blocked, and the lock is released in `finally`.
+- **Across processes:** compare-and-swap on replace and one `requestId` per create still apply.
+- **Verified:**
+  - by tests: section 5, P2.6-R1 1–8;
+  - again in a local browser smoke test (throwaway in-memory store; writes slowed by 600 ms, `/api/state` delayed by 1.2–1.5 s, one answer dropped after the store had acted):
+    - a double submit of Create made exactly one user, and a third submit during the slow refresh did nothing;
+    - every control stayed disabled until the slow refresh ended;
+    - Replace with a dropped answer showed *Result unknown* plus the reconcile panel, with everything locked; clicks on Replace, Create and Unlock did nothing;
+    - the read-only check reported *"A replacement DID happen … now on key v2 (was v1)"*, and Unlock then became available;
+    - the server held exactly one rotation (v2).
 - **`createdAt` and same labels:**
   - Each row shows the label, a "same label" badge when another user has the same label (case-insensitive), a short id (`#` + the first 8 characters of `userId`), `created …`, the key status, the key version (DO mode), and `expires …` or `no expiry`.
   - Creating a user under a label that is already used asks first.
@@ -117,7 +152,20 @@ No Atlas content, design or 3D composition was changed. `.site-dist` is a build 
 
 ## 5. Task 4 — Tests
 
-`npm test`: **230 / 230 pass** (validate + 14 `node --test` files). New tests:
+`npm test`: **246 / 246 pass** (validate + 15 `node --test` files).
+
+**P2.6-R1 tests (16):**
+
+| File | New tests | Covers |
+|---|---|---|
+| `tests/manager.test.mjs` | 9 | **1** delayed `/api/state`: locked until the refresh ends; clicks during the request and during the refresh send nothing; exactly one replace and one extra key · **2** two sequential attempts on the same displayed version → second 409 `version_conflict`, no extra key, and the page locks for a check · **3** Replace answer lost after the server acted → `unknown`, no retry (3 attempts sent nothing), no unlock before the check, the check sends no mutation and shows v1 → v2, unlock only after it · **4** 4xx = refused (no lock); 5xx = unknown; a failed check keeps the lock · **5** Create with an unknown outcome is not retried: one user · **6** Manager honours `expectedKeyVersion` (stale → 409; 0 / −1 / 1.5 / "1" → 400; nothing minted) · **7** the page embeds the tested runner verbatim, its script parses, it sends the seen version, and it has no `setBusy(false)` · **8** the DO adapter uses the seen version without reading state first · **9** browser resend: the first Replace succeeds and its answer is lost; the automatic resend gets 409; the page still locks; the check shows v1 → v2; exactly one rotation |
+| `tests/access-v2-gateway.test.mjs` | 1 | runbook S2 exactly: anonymous `HEAD /style.css` with `Accept: */*` or no Accept → 401, empty body; HTML navigation to `/`, `/style.css` or a module → 302 `/login`; `/login` → 200, nonce CSP; all hardened |
+| `tests/access-v2-do.test.mjs` | 1 | rollback compatibility: P2.6 writes only the pre-P2.6 columns and status values (no migration) and stores every session deadline at or before its key's deadline, so the pre-P2.6 check enforces it too |
+| `tests/rollback-check.test.mjs` (new) | 5 | pre-rollback check: SAFE for no-expiry, revoked, expired and disabled users; NOT SAFE for a live key with a future deadline, or a session stored past its key's deadline; short ids only; bad input fails; CLI exit codes 0 / 2 / 1 |
+
+**Mutation check (R1):** with the lock released before the refresh again, as in the first P2.6 version, test P2.6-R1 1 fails. The file was restored.
+
+**P2.6 tests (18):**
 
 | File | New tests | Covers |
 |---|---|---|
@@ -136,7 +184,7 @@ No Atlas content, design or 3D composition was changed. `.site-dist` is a build 
 - rate limiter on, misconfigured → fail closed;
 - every bad key → one identical 401.
 
-**Staging build.** `npm run staging:dry-run`: preflight and `wrangler deploy --dry-run` PASS for the gateway and the Admin Worker. Nothing was uploaded.
+**Staging build.** `npm run staging:dry-run`, re-run for R1 on 2026-10-27: preflight and `wrangler deploy --dry-run` PASS for the gateway and the Admin Worker. Nothing was uploaded.
 
 ## 6. Changed files
 
@@ -149,11 +197,14 @@ No Atlas content, design or 3D composition was changed. `.site-dist` is a build 
 | `worker/admin/handler.mjs` | `MAX_KEY_TTL_SECONDS`; replace-key `keyTtlSeconds` |
 | `manager/handler.mjs` | busy lock; TTL parsing and pass-through; new state fields |
 | `manager/remoteStore.mjs` | TTL on create and replace |
-| `manager/page.mjs` | TTL selector, status region, busy state, target-naming confirmations, same-label badge, short id, dates |
-| `tests/access-v2-do.test.mjs`, `tests/access-v2-admin.test.mjs`, `tests/access-v2-gateway.test.mjs`, `tests/manager.test.mjs`, `tests/access-v2.test.mjs` | 18 new tests |
+| `manager/page.mjs` | TTL selector, status region, lock state, target-naming confirmations, same-label badge, short id, dates; R1: uses the runner, classifies refused vs unknown, reconcile panel, sends the seen key version |
+| `manager/mutationRunner.mjs` (R1, new) | one-at-a-time runner: lock until the refresh ends, no retry of unknown outcomes, read-only reconcile, explicit unlock |
+| `scripts/rollback-check.mjs` (R1, new) | read-only pre-rollback check over a sanitized `GET /admin/users` body |
+| `tests/rollback-check.test.mjs` (R1, new), `package.json` | its tests; added to `npm test` |
+| `tests/access-v2-do.test.mjs`, `tests/access-v2-admin.test.mjs`, `tests/access-v2-gateway.test.mjs`, `tests/manager.test.mjs`, `tests/access-v2.test.mjs` | 18 P2.6 tests + 11 R1 tests |
 | `docs/VI-ATLAS-P2.6-ACCESS-HARDENING.md` | this report |
 
-Not changed: Wrangler configs, `scripts/deploy-staging.mjs`, Cloudflare Access settings, secrets, Atlas sources and design, `.site-dist`.
+Not changed: `worker/v2/do/schema.mjs`, Wrangler configs, `scripts/deploy-staging.mjs`, Cloudflare Access settings, secrets, Atlas sources and design, `.site-dist`.
 
 ## 7. Diagrams
 
@@ -201,19 +252,21 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-  B[feature/private-access-p2-6-hardening] --> T[npm test<br/>230/230]
+  B[feature/private-access-p2-6-hardening] --> T[npm test<br/>246/246]
   T --> CSP[CSP check<br/>66 pages, 0 violations]
   CSP --> DR[staging:dry-run<br/>gateway + admin PASS]
-  DR --> PR[Draft PR → main]
+  DR --> PR["Draft PR 1<br/>base: feature/private-access-p2-5-manager-csp<br/>stacked, scoped diff"]
   PR --> FR{FRIDAY REVIEW}
   FR -->|changes| B
   FR -->|accept| GO{OWNER GO<br/>staging deploy}
   GO --> DEP[deploy-staging.mjs gateway/admin<br/>--deploy --confirm=staging-worker-name]
   DEP --> SV[Staging validation<br/>section 8]
-  SV -->|fail| RB[wrangler rollback<br/>to 6e0b2a62 / a51b5c13]
+  SV -->|fail| RC[rollback-check.mjs<br/>read-only]
+  RC -->|SAFE or OWNER decision| RB[wrangler rollback<br/>to 6e0b2a62 / a51b5c13]
   SV -->|pass| FA{FRIDAY accept}
-  FA --> M[Merge to main<br/>separate approval]
-  M -.-> PROD[Production<br/>future, separate brief]
+  FA --> M[Merge into feature/private-access-p2-5-manager-csp<br/>separate approval]
+  M -.-> MAIN[P2.x chain → main<br/>separate approval]
+  MAIN -.-> PROD[Production<br/>future, separate brief]
 ```
 
 ## 8. Staging validation proposal (🟡 needs OWNER GO; nothing below has been run)
@@ -223,18 +276,75 @@ flowchart LR
 - FRIDAY has accepted this PR.
 - The OWNER gives "GO P2.6 staging".
 - The current versions are recorded for rollback: gateway `6e0b2a62`, Admin `a51b5c13`.
+- The pre-rollback check (8.3) has been run once, read-only, and its verdict recorded.
+
+### 8.1 Steps
 
 | Step | Who | Action | Pass criterion |
 |---|---|---|---|
 | S1 | Claude | `node scripts/deploy-staging.mjs gateway --deploy --confirm=vi-atlas-access-v2-staging`, then the same for `admin` with its staging name. Both go through preflight and dry-run first. | both deploy; the new version ids are recorded; deployment output is filtered (no e-mail) |
-| S2 | Claude | `curl -sI` on `/login` and `/style.css` without a cookie. Headers only; no body, no cookie. | `/login`: nonce CSP, a different nonce on two requests. `/style.css`: 302, Atlas CSP. Both: HSTS, XFO, COOP, CORP, Permissions-Policy, `no-store` |
+| S2 | Claude | Anonymous requests without a cookie, headers only (section 8.2) | exactly the table in 8.2 |
 | S3 | OWNER | Open the Atlas with the existing v3 session or a v3 re-login on the bound device. Browse index, a module, a case, search and colour. DevTools console open. | Atlas works; **no CSP errors in the console**; v3 still `claimed`; no new key or device |
 | S4 | Claude | Read-only `GET /admin/users` (sanitized script) | user `oiD3…` unchanged: `keyVersion` 3, v3 claimed, `expiresAt` null; user `2w8h…` unchanged |
 | S5 | OWNER | Open the Manager (restart with the new code at the OWNER's instruction). Check the rows: short id, created date, v3, "no expiry". No click on Create or Replace. | the new UX renders; no actions taken |
-| S6 *(optional, separate GO)* | OWNER | TTL live test with a **throwaway** staging user (`p26-ttl-test`, 1-day key). The OWNER creates it in the Manager and logs in from a separate browser profile. Claude then shortens the deadline using an Admin replace-key with `keyTtlSeconds: 120`; the OWNER logs in with the new key. | after ~2 min: Atlas closes for that profile; re-login gives 401; key `expired`. **Cleanup:** Disable and Revoke key for `p26-ttl-test`. `oiD3…` is untouched throughout. |
+| S6 *(optional, separate GO)* | OWNER, then Claude read-only | **Throwaway** staging user `p26-ttl-test`: the OWNER creates it in the Manager with a 1-day key and logs in from a separate browser profile. Claude never sees a key: it only reads the sanitized state. The OWNER then clicks **Revoke key** for that user. | before the revoke: key `expiresAt` ≈ creation + 24 h; session absolute ≤ key deadline. After the revoke: that profile gets 302 `/login` at once, and re-login gives 401. The timed expiry itself is proven by the local end-to-end test (a 2 s key closes a live Atlas session). **Cleanup:** Disable `p26-ttl-test`. `oiD3…` is untouched throughout. |
 
-- **Rollback:** `wrangler rollback` of both staging Workers to the recorded versions, with `--config <file> --env staging`. No data migration is involved, so rollback is safe in both directions.
-- **Stop rule:** any 5xx, CSP error on an Atlas page, or change to `oiD3…` → STOP, then roll back on OWNER instruction.
+### 8.2 Expected anonymous responses (S2)
+
+Each row is pinned by the gateway test *"P2.6-R1 runbook S2"*.
+
+| Request (no cookie) | Expected | Notes |
+|---|---|---|
+| `curl -sI https://<staging-host>/style.css` (`HEAD`, curl's `Accept: */*`) | **401**, empty body | not an HTML navigation, so 401 rather than a redirect |
+| `curl -s -o /dev/null -D - -H 'Accept: text/html' https://<staging-host>/` (HTML navigation) | **302**, `Location: https://<staging-host>/login` | the same for any protected path requested as HTML |
+| `curl -sI https://<staging-host>/login` | **200**, `Content-Security-Policy: default-src 'none'; script-src 'nonce-…'; style-src 'nonce-…'; …` | a different nonce on a second request |
+| **every response above** | `Strict-Transport-Security: max-age=31536000`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `Permissions-Policy: camera=(), …`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store` | 401 and 302 also carry the Atlas CSP (`default-src 'self'; script-src 'self'; …; frame-ancestors 'none'`) |
+
+Only the headers are printed, and no cookie is sent or stored. `<staging-host>` stands for the staging `workers.dev` host.
+
+### 8.3 Rollback: conditions and the pre-rollback check
+
+**Effect of a gateway rollback to pre-P2.6 (`6e0b2a62`).** The AccessUser Durable Object runs inside the gateway Worker, so its code rolls back too. That code was checked in base `09aeb59`.
+
+| Protection | Pre-P2.6 code | Effect of the rollback |
+|---|---|---|
+| Expired key refused at login | yes | none |
+| Stored session deadline enforced on every request (`now > session.expires_at`) | yes | **sessions opened under P2.6 stay capped at their key's deadline** (that deadline is what is stored; DO test *"P2.6-R1 rollback compatibility"*) |
+| New sessions capped at the key's deadline | **no** | a login shortly before a limited key's deadline would get up to 12 h past it (it still needs activity at least every 30 min) |
+| Per-request live-key check | **no** | revoke, replace, reset and disable still end the session directly, as before P2.6; only the expiry case loses its per-request check |
+| Atlas and login CSP, HSTS, XFO, COOP, CORP, Permissions-Policy | **no** | back to `frame-ancestors 'none'` and the base headers |
+
+**Data compatibility:**
+
+- P2.6 changes no schema (`schema.mjs` is untouched) and writes only status values the old code knows (tested).
+- Rollback and roll-forward need no migration.
+- A roll-forward restores every protection from the next request onwards.
+
+**Pre-rollback check, read-only.** `node scripts/rollback-check.mjs < users.json`:
+
+- **Input:** the sanitized `GET /admin/users` body, which holds no secrets.
+- **Output:** shortened ids only.
+- **Result:**
+  - **SAFE** (exit 0): no active user has a live key with a future deadline, and no active session is stored past its key's deadline.
+  - **NOT SAFE** (exit 2): it lists those users.
+- **Current state** (last read-only state, 2026-10-27 03:07 UTC): **SAFE is expected**. `oiD3…` is on v3 with no expiry, and `2w8h…` is disabled with its key revoked. This must be re-run right before any rollback.
+
+**A rollback of the gateway to pre-P2.6 is permitted only if all of these hold:**
+
+1. `rollback-check` reports **SAFE**. If it reports NOT SAFE, the OWNER first decides for each listed user: **Revoke key** or **Disable**, which also closes their sessions. Then the check is re-run until SAFE. If the OWNER instead accepts the risk, that decision is recorded in writing.
+2. While rolled back, **no limited key is issued**: no Create or Replace with any lifetime other than "No expiry". The old DO would accept such a key, but would not cap its sessions.
+3. The rollback uses `wrangler rollback` with `--config <file> --env staging`, and only to the recorded versions (`6e0b2a62`, `a51b5c13`).
+
+**Admin rollback** (to `a51b5c13`):
+
+- The pre-P2.6 Admin ignores `keyTtlSeconds` on replace-key, so a Replace asking for a lifetime would silently keep the inherited deadline. "No expiry" stays "no expiry", which weakens what the OWNER asked for.
+- Therefore, while the Admin is rolled back, do not use Replace with a lifetime; restarting the Manager on pre-P2.6 code also avoids it.
+- Create with a TTL still works, because the old Admin accepted it.
+- Rolling back only the Admin needs no rollback-check, because session enforcement lives in the gateway.
+
+**Rollback to any P2.6 or later version** has no conditions.
+
+- **Stop rule:** any 5xx, CSP error on an Atlas page, or change to `oiD3…` → STOP. Run `rollback-check`, then roll back on OWNER instruction under the conditions above.
 
 ## 9. Risks and open points
 
@@ -242,6 +352,8 @@ flowchart LR
 |---|---|---|
 | R1 | `style-src 'unsafe-inline'` remains, only for `style=` attributes | Low. Inline `<style>` is blocked by `style-src-elem`, and scripts never run inline. It can be removed if the swatches move to classes, which is an Atlas design change and out of scope. |
 | R2 | HSTS sent on the staging `workers.dev` host | No new effect: `workers.dev` already enforces HTTPS. A production domain decides `includeSubDomains`/`preload` separately. |
-| R3 | The busy lock is per Manager process | Two Manager processes are not serialised by it. Replace stays protected by compare-and-swap and create by `requestId`, as in P2.4. |
+| R3 | The busy lock is per Manager process and per tab | Two Manager processes or two tabs are not serialised by it. Replace stays protected by compare-and-swap on the version the OWNER saw (R1), so a second tab's stale Replace is refused; create is protected by `requestId`, as in P2.4. |
+| R6 | An unknown outcome is not persisted across a page reload | Reloading signs out and clears the lock. The OWNER must still run the read-only check before acting. The page says so, but a reload cannot enforce it. |
+| R7 | Pre-P2.6 gateway rollback weakens limited keys | Covered by the conditions and the read-only check in 8.3. Today no live limited key exists, so SAFE is expected. |
 | R4 | Local store: `keyTtlSeconds: null` on create means "store default" | The default is `null` (no expiry), so the behaviour matches DO mode unless a local store is started with a default TTL. Local dev only. |
 | R5 | Sessions opened before deploy | They keep their stored deadline, but the live-key check applies from the first request after deploy, so no session can outlive an expired key. v3 has no expiry, so the OWNER's session is unaffected. |
