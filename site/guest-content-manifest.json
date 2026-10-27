@@ -11,6 +11,7 @@
     "docs/VI-ATLAS-P2.6-ACCESS-HARDENING.md": { "audience": "private", "class": "access-security-report", "reason": "Gateway, Admin and Manager security design, tests and rollback conditions" },
     "docs/VI-ATLAS-P2.6-STAGING-VALIDATION.md": { "audience": "private", "class": "access-security-report", "reason": "Staging deploy evidence, identity state and security header checks" },
     "docs/VI-ATLAS-O1-GUEST-CONTENT-ISOLATION.md": { "audience": "private", "class": "access-security-report", "reason": "Guest content policy release notes: audit, inventory and the staging validation plan" },
+    "docs/VI-ATLAS-O1-STAGING-VALIDATION.md": { "audience": "private", "class": "access-security-report", "reason": "O1-S1 staging gateway deploy evidence and identity state" },
     "docs/atlas-prototype-report.md": { "audience": "private", "class": "development-report", "reason": "Internal build report: branch, local server and implementation notes" },
     "docs/beauty-research.md": { "audience": "guest", "class": "research", "review": "owner-confirmed", "reason": "Beauty colour research branch" },
     "docs/coverage.md": { "audience": "guest", "class": "research", "review": "owner-confirmed", "reason": "Coverage matrix and known gaps; linked from every page" },
