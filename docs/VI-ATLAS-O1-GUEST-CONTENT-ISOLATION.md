@@ -5,7 +5,7 @@
 **Base:** `7784f261cb97a3bfd15930b31cbbc89d1c1f3e3f` (P2.6 staging report) on `feature/private-access-p2-6-hardening`
 **Branch:** `feature/vi-atlas-guest-content-isolation` · Draft PR stacked on `feature/private-access-p2-6-hardening` (not `main`)
 **Date:** 2026-10-27
-**Result:** 🔵 **READY FOR FRIDAY CODE REVIEW.**
+**Result:** 🔵 **READY FOR FRIDAY CODE REVIEW.** The OWNER confirmed the content classification on 2026-10-27 (section 8).
 - `npm test`: 268 of 268 pass. That is 257 existing tests, 10 new build tests and 1 new gateway runtime test.
 - 8 of 8 mutations were killed.
 - `npm run staging:dry-run`: PASS for gateway and admin, nothing uploaded.
@@ -26,7 +26,7 @@ No raw key, cookie, token, credential, account ID, e-mail, Workers subdomain or 
 
 ## 2. Content policy and file-by-file classification
 
-Decisions marked **OWNER** follow FRIDAY's guidance or are the conservative choice. They still need OWNER confirmation before INVITE-05 (section 8).
+Rows marked **OWNER ✔** were borderline decisions. They followed FRIDAY's guidance or the conservative choice, and the OWNER confirmed them on 2026-10-27 (section 8).
 
 ### 2.1 Markdown documents
 
@@ -39,17 +39,17 @@ Decisions marked **OWNER** follow FRIDAY's guidance or are the conservative choi
 | `docs/VI-ATLAS-O1-GUEST-CONTENT-ISOLATION.md` (this file) | private | access-security-report | — | content policy audit |
 | `docs/private-access.md`, `docs/private-access-v2.md` | private | access-security-design | — | access architecture and operations |
 | `docs/atlas-prototype-report.md` | private | development-report | — | branch, local server, implementation notes |
-| `README.md` | private | repository-overview | OWNER | repository front page with local run instructions |
-| `CONTRIBUTING.md` | private | contributor-guide | OWNER | contributor instructions |
-| `site/README.md` | private | developer-guide | OWNER | how to run, build and extend the site |
-| `site/design-reference.md` | private | design-process | OWNER | internal visual reference lock and tool notes |
-| `assets/screenshots/README.md` | private | contributor-guide | OWNER | rules for adding screenshots |
-| `docs/09-shape-grammar.md` | guest | research | OWNER | VI Research 09 |
-| `docs/beauty-research.md` | guest | research | OWNER | Beauty colour research |
-| `docs/coverage.md` | guest | research | OWNER | coverage and gaps; linked from every page |
-| `docs/data-dictionary.md` | guest | research | OWNER | meaning of data fields; no operational content |
-| `docs/gacha-contexts.md`, `docs/history.md`, `docs/methodology.md`, `docs/theory.md` | guest | research | OWNER | research texts |
-| `docs/provenance.md` | guest, **raw withheld** | research | OWNER | The page is readable. The owner-only ChatGPT conversation link is shown as plain text. The raw Markdown, which contains that reference, is not published. |
+| `README.md` | private | repository-overview | OWNER ✔ | repository front page with local run instructions |
+| `CONTRIBUTING.md` | private | contributor-guide | OWNER ✔ | contributor instructions |
+| `site/README.md` | private | developer-guide | OWNER ✔ | how to run, build and extend the site |
+| `site/design-reference.md` | private | design-process | OWNER ✔ | internal visual reference lock and tool notes |
+| `assets/screenshots/README.md` | private | contributor-guide | OWNER ✔ | rules for adding screenshots |
+| `docs/09-shape-grammar.md` | guest | research | OWNER ✔ | VI Research 09 |
+| `docs/beauty-research.md` | guest | research | OWNER ✔ | Beauty colour research |
+| `docs/coverage.md` | guest | research | OWNER ✔ | coverage and gaps; linked from every page |
+| `docs/data-dictionary.md` | guest | research | OWNER ✔ | meaning of data fields; no operational content |
+| `docs/gacha-contexts.md`, `docs/history.md`, `docs/methodology.md`, `docs/theory.md` | guest | research | OWNER ✔ | research texts |
+| `docs/provenance.md` | guest, **raw withheld** | research | OWNER ✔ | The page is readable. The owner-only ChatGPT conversation link is shown as plain text. The raw Markdown, which contains that reference, is not published. |
 | `catalog/colors.md`, `catalog/layouts.md`, `catalog/symbols.md` | guest | catalog | — | research catalogs |
 | `cases/*.md` (15 files, each listed) | guest | case-study | — | game cases |
 | `sources/README.md`, `sources/media.md` | guest | source-registry | — | bibliography and media register |
@@ -62,8 +62,8 @@ Decisions marked **OWNER** follow FRIDAY's guidance or are the conservative choi
 | `data/*.json`, `data/*.csv` (10 files, each listed) | guest | — | research data; `vi-semantics.json` is linked from guest pages |
 | `sources/manifest.json`, `sources/atlas-history.json`, `sources/media.json` | guest | — | source registries |
 | `LICENSE-CODE.txt` | guest | — | MIT licence named in `LICENSE.md` |
-| `schemas/*.schema.json` (3) | private | OWNER | developer schemas; not linked from any guest page |
-| `assets/manifest.json` | private | OWNER | asset registry with hashes. It decides which SVGs are published but is not published itself. |
+| `schemas/*.schema.json` (3) | private | OWNER ✔ | developer schemas; not linked from any guest page |
+| `assets/manifest.json` | private | OWNER ✔ | asset registry with hashes. It decides which SVGs are published but is not published itself. |
 | SVGs listed in `assets/manifest.json` (71: 55 symbols, 15 layouts, 1 atlas) | guest | — | original analytic SVGs, hash-checked by `scripts/validate.mjs`. Before, the whole `assets/` folder was copied. |
 
 ### 2.3 Inputs reviewed but not governed by the manifest
@@ -208,11 +208,15 @@ flowchart TD
 
 Gateway code is **not** changed in this PR.
 
-## 8. Open decisions for OWNER / FRIDAY
+## 8. OWNER decisions and remaining gates
 
-1. **Confirm the 9 research documents as guest-visible:** 09-shape-grammar, beauty-research, coverage, data-dictionary, gacha-contexts, history, methodology, provenance (page only), theory.
-2. **Confirm keeping these private:** `README.md`, `CONTRIBUTING.md`, `site/README.md`, `site/design-reference.md`, `assets/screenshots/README.md`, `schemas/*`, `assets/manifest.json`. If any should be guest-visible, change that entry's audience. Its links then return automatically.
-3. **Visible effect:** the sidebar loses "＋ Как дополнить атлас" and two other contributor links, because guests cannot contribute. Keep it that way, or publish a guest-facing version of `site/README.md`?
+**OWNER confirmation (2026-10-27).** The OWNER confirmed decisions 1–3 in the session. The manifest records this as `ownerConfirmed` plus `review: "owner-confirmed"` on the 18 affected entries.
+
+1. ✔ **Guest-visible:** the 9 research documents 09-shape-grammar, beauty-research, coverage, data-dictionary, gacha-contexts, history, methodology, provenance (page only) and theory.
+2. ✔ **Kept private:**
+   - `README.md`, `CONTRIBUTING.md`, `site/README.md`, `site/design-reference.md`, `assets/screenshots/README.md`;
+   - `schemas/*` and `assets/manifest.json`.
+3. ✔ **Visible effect accepted:** the sidebar "＋ Как дополнить атлас" and two other contributor links are removed.
 4. **Per-user authorisation:** the Atlas still has no per-document authorisation. OWNER and guests see the same build, so the OWNER reads internal reports on GitHub, not in the Atlas. This is by design and noted here.
 5. **Release gates (unchanged):**
    - INVITE-05 stays on HOLD until three things are done: this code review, a gateway deploy with section 7 PASS, and the S3/S5 disposition from Issue #5.
