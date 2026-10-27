@@ -423,6 +423,29 @@ test('14. no-store on 200, 302, 304, 401, 403, 404 and 405; protected content ne
   }
 });
 
+test('O1-P01: internal documents published before the guest manifest are 404 even with a session; without one still 302/401', async () => {
+  // URLs the pre-O1 build published (the P2.5/P2.6 S1 upload included them).
+  const formerlyPublished = [
+    '/read/docs/VI-ATLAS-P2.6-ACCESS-HARDENING.html', '/raw/docs/VI-ATLAS-P2.6-ACCESS-HARDENING.md',
+    '/read/docs/VI-ATLAS-P2.5-FINAL-VALIDATION.html', '/raw/docs/VI-ATLAS-P2.5-R1-ROTATION-RESULT.md',
+    '/read/docs/private-access-v2.html', '/raw/docs/private-access.md',
+    '/read/docs/atlas-prototype-report.html', '/read/site/README.html', '/raw/README.md',
+    '/raw/schemas/cases.schema.json', '/assets/manifest.json', '/raw/docs/provenance.md',
+  ];
+  const user = await loggedIn();
+  for (const p of formerlyPublished) {
+    for (const accept of ['text/html', '*/*']) {
+      const res = await get(p, { cookie: user.cookie, accept });
+      assert.equal(res.status, 404, `${p} must not be served`);
+      assert.equal(res.headers.get('cache-control'), 'private, no-store');
+      assert.ok((await res.text()).length < 200, `${p}: no content in the 404`);
+    }
+    await assertDenied(await get(p), [302]);
+    await assertDenied(await get(p, { accept: '*/*' }), [401]);
+  }
+  await assertGranted(await get('/raw/cases/arknights.md', { cookie: user.cookie }), '/raw/cases/arknights.md');
+});
+
 test('13a. missing or failing Durable Object binding: 503, and ASSETS is never touched', async () => {
   const { handleGatewayRequest } = await import('../worker/v2/gateway.mjs');
   let assetCalls = 0;
