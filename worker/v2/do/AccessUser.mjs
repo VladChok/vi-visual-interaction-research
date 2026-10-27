@@ -182,7 +182,7 @@ export class AccessUser extends DurableObject {
           this.sql.exec('DELETE FROM device');
           this.sql.exec('INSERT INTO device (device_id, digest, bound_at) VALUES (?, ?, ?)', fresh.deviceId, fresh.deviceDigest, now);
           this.sql.exec("UPDATE key SET status = 'claimed', claimed_at = ? WHERE key_id = ?", now, key.key_id);
-          const expiresAt = this.#startSession(fresh, fresh.deviceId, now, absoluteMs);
+          const expiresAt = this.#startSession(fresh, fresh.deviceId, now, absoluteMs, key.expires_at);
           return { ok: true, claimed: true, userId: user.user_id, deviceToken: fresh.deviceToken, sessionToken: fresh.sessionToken, expiresAt };
         }
 
@@ -193,7 +193,7 @@ export class AccessUser extends DurableObject {
         if (!device || !presentedDeviceDigest || !constantTimeEqual(device.digest, presentedDeviceDigest)) {
           return { ok: false, reason: 'device_mismatch' };
         }
-        const expiresAt = this.#startSession(fresh, device.device_id, now, absoluteMs);
+        const expiresAt = this.#startSession(fresh, device.device_id, now, absoluteMs, key.expires_at);
         return { ok: true, claimed: false, userId: user.user_id, deviceToken, sessionToken: fresh.sessionToken, expiresAt };
       });
     });
@@ -202,6 +202,12 @@ export class AccessUser extends DurableObject {
   // Returns the session (no secrets) if it is the user's single active,
   // unexpired session, else null. Refreshes last_seen_at at most once per
   // touch interval so most checks are read-only.
+  //
+  // P2.6: a session never outlives the key it was opened with. Its absolute
+  // deadline is capped at the key's at login (#startSession), and every check
+  // also requires the user's one live key to still be claimed and unexpired —
+  // so an expired, revoked or reset key ends the session on the next request
+  // even if something left the session row active.
   async validateSession(sessionToken) {
     return this.#guarded(async () => {
       const parsed = parseSessionToken(sessionToken);
@@ -217,7 +223,12 @@ export class AccessUser extends DurableObject {
         const session = this.sql.exec('SELECT * FROM session WHERE digest = ?', digest).toArray()[0];
         if (!user || !session || session.status !== 'active') return null;
         if (user.status !== 'active' || user.active_session_id !== session.session_id) return null;
-        if (now > session.expires_at || now - session.last_seen_at > idleMs) {
+        const live = this.sql.exec("SELECT key_id, status, expires_at FROM key WHERE status IN ('unused', 'claimed')").toArray();
+        if (live.length > 1) throw new Error('state_invariant');
+        const key = live[0];
+        const keyExpired = key !== undefined && key.expires_at !== null && now > key.expires_at;
+        if (keyExpired) this.sql.exec("UPDATE key SET status = 'expired' WHERE key_id = ?", key.key_id);
+        if (!key || key.status !== 'claimed' || keyExpired || now > session.expires_at || now - session.last_seen_at > idleMs) {
           this.sql.exec("UPDATE session SET status = 'expired' WHERE session_id = ?", session.session_id);
           this.sql.exec('UPDATE user SET active_session_id = NULL, updated_at = ? WHERE active_session_id = ?', now, session.session_id);
           return null;
@@ -412,10 +423,11 @@ export class AccessUser extends DurableObject {
     );
   }
 
-  #startSession(fresh, deviceId, now, absoluteMs) {
+  #startSession(fresh, deviceId, now, absoluteMs, keyExpiresAt) {
     // Single active session: any previous one is replaced in this same transaction.
     this.sql.exec("UPDATE session SET status = 'replaced' WHERE status = 'active'");
-    const expiresAt = now + absoluteMs;
+    // P2.6: never past the key's own deadline (null = the key does not expire).
+    const expiresAt = keyExpiresAt === null ? now + absoluteMs : Math.min(now + absoluteMs, keyExpiresAt);
     this.sql.exec(
       `INSERT INTO session (session_id, digest, device_id, status, created_at, last_seen_at, expires_at)
        VALUES (?, ?, ?, 'active', ?, ?, ?)`,

@@ -722,3 +722,59 @@ test('M-06 8. Manager (local mode) maps an expired key to an explicit 409, not "
   assert.equal(res.status, 409);
   assert.deepEqual(await res.json(), { error: 'key_expired' });
 });
+
+// ---- P2.6: key TTL bounds and enforcement end to end ------------------------
+
+test('P2.6 1. Admin create and replace-key accept a TTL only as a whole number of seconds up to one year', async () => {
+  const { MAX_KEY_TTL_SECONDS } = await import('../worker/admin/handler.mjs');
+  assert.equal(MAX_KEY_TTL_SECONDS, 365 * 24 * 3600);
+  for (const keyTtlSeconds of [0, -1, 1.5, '60', true, MAX_KEY_TTL_SECONDS + 1]) {
+    const res = await adminJson('/admin/users', { method: 'POST', body: { label: 'p26-bad-ttl', keyTtlSeconds } });
+    assert.equal(res.status, 400, `create with ${JSON.stringify(keyTtlSeconds)}`);
+    assert.equal(res.body.error, 'invalid_ttl');
+  }
+  const max = await adminJson('/admin/users', { method: 'POST', body: { label: 'p26-max-ttl', keyTtlSeconds: MAX_KEY_TTL_SECONDS } });
+  assert.equal(max.status, 201);
+  seenSecrets.add(max.body.rawKey);
+
+  const { userId } = await createUser();
+  for (const keyTtlSeconds of [0, -1, 1.5, '60', MAX_KEY_TTL_SECONDS + 1]) {
+    const res = await adminJson(`/admin/users/${userId}/replace-key`, { method: 'POST', body: { expectedKeyVersion: 1, keyTtlSeconds } });
+    assert.equal(res.status, 400, `replace with ${JSON.stringify(keyTtlSeconds)}`);
+    assert.equal(res.body.error, 'invalid_ttl');
+  }
+  const state = await userState(userId);
+  assert.equal(state.user.keyVersion, 1, 'an invalid TTL never mints a key');
+  assert.equal(state.keys.length, 1);
+});
+
+test('P2.6 2. Admin replace-key with a TTL limits an unlimited key; a later, longer TTL cannot extend it', async () => {
+  const { userId } = await createUser();
+  const before = Date.now();
+  const limited = await adminJson(`/admin/users/${userId}/replace-key`, { method: 'POST', body: { expectedKeyVersion: 1, keyTtlSeconds: 3600 } });
+  assert.equal(limited.status, 200);
+  seenSecrets.add(limited.body.rawKey);
+  const deadline = Date.parse(limited.body.key.expiresAt);
+  assert.ok(deadline >= before + 3600_000 && deadline <= Date.now() + 3600_000);
+
+  const longer = await adminJson(`/admin/users/${userId}/replace-key`, { method: 'POST', body: { expectedKeyVersion: 2, keyTtlSeconds: 7200 } });
+  assert.equal(longer.status, 200);
+  seenSecrets.add(longer.body.rawKey);
+  assert.equal(longer.body.key.expiresAt, limited.body.key.expiresAt, 'never extended');
+});
+
+test('P2.6 3. a live Atlas session ends when its key expires; re-auth with that key is refused', async () => {
+  const res = await adminFetch('/admin/users', { method: 'POST', body: { label: 'p26-expiring-session', keyTtlSeconds: 2 } });
+  assert.equal(res.status, 201);
+  const created = await res.json();
+  seenSecrets.add(created.rawKey);
+  const session = await login(created.rawKey);
+  assert.equal(session.status, 302);
+  await assertAtlasOpen(session.cookie);
+  await new Promise(resolve => setTimeout(resolve, 2500));
+  await assertAtlasClosed(session.cookie);
+  assert.equal((await login(created.rawKey, session.device)).status, 401);
+  const state = await userState(created.user.userId);
+  assert.equal(state.keys[0].status, 'expired');
+  assert.equal(state.session, null);
+});

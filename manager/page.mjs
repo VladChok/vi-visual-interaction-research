@@ -37,6 +37,15 @@ input{background:#1c1c1c;border:1px solid var(--line);color:var(--text);padding:
 .err{color:var(--red);font-size:.85rem;min-height:1em}
 .actions{display:flex;flex-wrap:wrap;gap:2px}
 .muted{color:var(--muted);font-size:.75rem}
+.mono{font-family:monospace}
+.sub{display:block;margin-top:2px}
+.badge{display:inline-block;border:1px solid var(--yellow);color:var(--yellow);border-radius:3px;padding:0 4px;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;margin-left:6px}
+select{background:#1c1c1c;border:1px solid var(--line);color:var(--text);padding:8px;border-radius:4px;font-size:.9rem}
+button:disabled,select:disabled,input:disabled{opacity:.45;cursor:not-allowed}
+#status{min-height:1.4em;font-size:.85rem;margin:0}
+#status.ok{color:var(--green)}
+#status.fail{color:var(--red)}
+#status.work{color:var(--blue)}
 #login-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 #login-token{min-width:280px}
 /* Narrow viewports: each user row becomes a vertical card. Explicit ARIA
@@ -48,7 +57,7 @@ body{padding:12px}
 .panel{padding:12px}
 #login-token{min-width:0;flex:1 1 100%}
 #create-form label{display:block;margin-bottom:8px}
-#create-label{display:block;width:100%;margin-top:4px}
+#create-label,#key-ttl{display:block;width:100%;margin-top:4px}
 table,tbody,#rows tr,#rows td{display:block;width:100%}
 thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 #rows tr{border:1px solid var(--line);border-radius:6px;padding:4px 12px;margin-bottom:12px}
@@ -75,14 +84,23 @@ thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);
 <div id="dashboard" hidden>
 <div class="panel">
   <button type="button" id="logout">Sign out</button>
+  <p id="status" role="status" aria-live="polite"></p>
 </div>
 <div class="panel">
   <form id="create-form">
     <label>Label <input id="create-label" required placeholder="owner-laptop"></label>
+    <label>Key lifetime <select id="key-ttl">
+      <option value="86400">1 day</option>
+      <option value="604800">7 days</option>
+      <option value="2592000" selected>30 days</option>
+      <option value="7776000">90 days</option>
+      <option value="">No expiry</option>
+    </select></label>
     <button type="submit">Create user + key</button>
   </form>
+  <p class="muted">Key lifetime applies to Create and to Replace key. A replacement never outlives the key it replaces; a session never outlives its key.</p>
   <p class="err" id="create-error"></p>
-  <div class="keybox" id="create-keybox"><div id="create-keyvalue"></div><button type="button" id="create-dismiss">Close (will not be shown again)</button></div>
+  <div class="keybox" id="create-keybox"><p class="muted" id="create-keyfor"></p><div id="create-keyvalue"></div><button type="button" id="create-dismiss">Close (will not be shown again)</button></div>
 </div>
 <div class="panel">
   <table role="table" aria-label="Users">
@@ -113,7 +131,9 @@ function signOut(message = '') {
   TOKEN = '';
   document.getElementById('rows').innerHTML = '';
   document.getElementById('create-keyvalue').textContent = '';
+  document.getElementById('create-keyfor').textContent = '';
   document.getElementById('create-keybox').classList.remove('show');
+  setStatus('', '');
   document.getElementById('dashboard').hidden = true;
   document.getElementById('login-view').hidden = false;
   document.getElementById('login-error').textContent = message;
@@ -164,34 +184,91 @@ function sessionBadge(session) {
   return dot('r') + session.status;
 }
 
+// P2.6: a user is named by label AND short id; labels shared by several users
+// are flagged, and every confirmation names the exact target.
+let USERS = [];
+let BUSY = false;
+
+const shortId = (userId) => '#' + String(userId).slice(0, 8);
+const when = (iso) => (iso ? new Date(iso).toLocaleString() : '—');
+const who = (user) => '"' + user.label + '" ' + shortId(user.userId) + (user.createdAt ? ', created ' + when(user.createdAt) : '');
+const sameLabel = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
+const MESSAGES = {
+  busy: 'Another operation is still running — wait for it to finish.',
+  version_conflict: 'The key changed meanwhile (another replace?). Refresh and check before trying again.',
+  key_expired: 'The current key has expired; it cannot be replaced. Create a new user instead.',
+  no_active_key: 'This user has no live key.',
+  no_active_session: 'This user has no active session.',
+  user_not_found: 'User not found — refresh the list.',
+  invalid_ttl: 'Invalid key lifetime.',
+  label_required: 'Enter a label.',
+  already_created: 'This creation already happened; its key is not shown again. Use Replace key.',
+  forbidden_origin: 'Request refused (origin).',
+};
+const explain = (code) => MESSAGES[code] || ('Failed: ' + code);
+
+function setStatus(kind, text) {
+  const el = document.getElementById('status');
+  el.className = kind;
+  el.textContent = text;
+}
+
+function setBusy(on) {
+  BUSY = on;
+  for (const el of document.querySelectorAll('#dashboard button, #dashboard input, #dashboard select')) {
+    if (el.id !== 'create-dismiss') el.disabled = on;
+  }
+}
+
+function keyTtl() {
+  const v = document.getElementById('key-ttl').value;
+  return v === '' ? null : Number(v);
+}
+
+function keyCell(key) {
+  if (!key) return '—';
+  const version = key.version ? ' <span class="muted">v' + key.version + '</span>' : '';
+  const expiry = key.status === 'revoked' || key.status === 'expired' ? ''
+    : '<span class="muted sub">' + (key.expiresAt ? 'expires ' + escapeHtml(when(key.expiresAt)) : 'no expiry') + '</span>';
+  return keyBadge(key.status) + version + expiry;
+}
+
 async function refresh() {
   const { users } = await api('/api/state');
+  USERS = users;
   const rows = document.getElementById('rows');
   const empty = document.getElementById('empty');
   rows.innerHTML = '';
   empty.hidden = users.length > 0;
   for (const row of users) {
-    const activeKey = row.keys.find(k => k.status !== 'revoked') || row.keys[0];
+    const activeKey = row.keys.find(k => k.status === 'unused' || k.status === 'claimed') || row.keys[row.keys.length - 1];
+    const duplicate = users.filter(u => sameLabel(u.user.label, row.user.label)).length > 1;
     const tr = document.createElement('tr');
     tr.setAttribute('role', 'row');
     tr.innerHTML =
-      '<td role="cell" class="c-label" data-label="Label">' + escapeHtml(row.user.label) + '</td>' +
+      '<td role="cell" class="c-label" data-label="Label">' + escapeHtml(row.user.label) +
+        (duplicate ? '<span class="badge" title="Several users share this label">same label</span>' : '') +
+        '<span class="muted mono sub">' + escapeHtml(shortId(row.user.userId)) + '</span>' +
+        '<span class="muted sub">created ' + escapeHtml(when(row.user.createdAt)) + '</span></td>' +
       '<td role="cell" data-label="User">' + userBadge(row.user.status) + '</td>' +
-      '<td role="cell" data-label="Key">' + (activeKey ? keyBadge(activeKey.status) : '—') + '</td>' +
+      '<td role="cell" data-label="Key">' + keyCell(activeKey) + '</td>' +
       '<td role="cell" data-label="Device">' + (row.device ? dot('g') + 'claimed' : dot('y') + 'unclaimed') + '</td>' +
       '<td role="cell" data-label="Session">' + sessionBadge(row.session) + '</td>' +
-      '<td role="cell" data-label="Last seen">' + (row.session ? new Date(row.session.lastSeenAt).toLocaleString() : '—') + '</td>' +
-      '<td role="cell" data-label="Last login">' + (row.lastLoginAt ? new Date(row.lastLoginAt).toLocaleString() : '—') + '</td>' +
+      '<td role="cell" data-label="Last seen">' + (row.session ? escapeHtml(when(row.session.lastSeenAt)) : '—') + '</td>' +
+      '<td role="cell" data-label="Last login">' + escapeHtml(when(row.lastLoginAt)) + '</td>' +
       '<td role="cell" class="actions" data-label="Actions"></td>';
     const actions = tr.querySelector('.actions');
-    actions.appendChild(actionButton('Revoke key', 'danger', () => act(row.user.userId, 'revoke-key')));
-    actions.appendChild(actionButton('Revoke session', 'danger', () => act(row.user.userId, 'revoke-session')));
-    actions.appendChild(actionButton('Reset device', 'edit', () => act(row.user.userId, 'reset-device')));
-    actions.appendChild(actionButton('Replace key', 'edit', () => act(row.user.userId, 'replace-key', true)));
-    actions.appendChild(actionButton(row.user.status === 'active' ? 'Disable' : 'Enable', row.user.status === 'active' ? 'danger' : '', () =>
-      act(row.user.userId, 'status', false, { status: row.user.status === 'active' ? 'disabled' : 'active' })));
+    const u = row.user;
+    actions.appendChild(actionButton('Revoke key', 'danger', () => act(u, 'revoke-key', 'Revoke the key of')));
+    actions.appendChild(actionButton('Revoke session', 'danger', () => act(u, 'revoke-session', 'End the session of')));
+    actions.appendChild(actionButton('Reset device', 'edit', () => act(u, 'reset-device', 'Reset the device of')));
+    actions.appendChild(actionButton('Replace key', 'edit', () => act(u, 'replace-key', 'Replace the key of', { keyTtlSeconds: keyTtl() })));
+    actions.appendChild(actionButton(u.status === 'active' ? 'Disable' : 'Enable', u.status === 'active' ? 'danger' : '', () =>
+      act(u, 'status', u.status === 'active' ? 'Disable' : 'Enable', { status: u.status === 'active' ? 'disabled' : 'active' })));
     rows.appendChild(tr);
   }
+  if (BUSY) setBusy(true);
 }
 
 function actionButton(label, cls, onClick) {
@@ -203,38 +280,64 @@ function actionButton(label, cls, onClick) {
   return b;
 }
 
-async function act(userId, action, showKey = false, body = {}) {
+// One operation at a time: the confirmation dialog swallows a double click,
+// controls stay disabled until the request and the refresh finish, and the
+// server answers 409 busy to anything that still slips through.
+async function act(user, action, verb, body = {}) {
+  if (BUSY) return;
+  if (!confirm(verb + ' ' + who(user) + '?')) return;
+  setBusy(true);
+  setStatus('work', 'Working: ' + verb.toLowerCase() + ' ' + who(user) + ' …');
   try {
-    const result = await api('/api/users/' + userId + '/' + action, { method: 'POST', body: JSON.stringify(body) });
-    if (showKey && result.rawKey) showRawKey(result.rawKey);
-    await refresh();
+    const result = await api('/api/users/' + encodeURIComponent(user.userId) + '/' + action, { method: 'POST', body: JSON.stringify(body) });
+    if (action === 'replace-key' && result.rawKey) {
+      showRawKey(result.rawKey, user);
+      setStatus('ok', 'Done: new key for ' + who(user) + ' — save it now, it is shown once. ' +
+        (result.key && result.key.expiresAt ? 'Expires ' + when(result.key.expiresAt) + '.' : 'No expiry.'));
+    } else {
+      setStatus('ok', 'Done: ' + verb.toLowerCase() + ' ' + who(user) + '.');
+    }
   } catch (e) {
-    alert('Action failed: ' + e.message);
+    setStatus('fail', explain(e.message));
+  } finally {
+    setBusy(false);
+    try { await refresh(); } catch {}
   }
 }
 
-function showRawKey(rawKey) {
+function showRawKey(rawKey, user) {
   const box = document.getElementById('create-keybox');
+  document.getElementById('create-keyfor').textContent = 'Key for ' + who(user);
   document.getElementById('create-keyvalue').textContent = rawKey;
   box.classList.add('show');
 }
 
 document.getElementById('create-dismiss').addEventListener('click', () => {
   document.getElementById('create-keyvalue').textContent = '';
+  document.getElementById('create-keyfor').textContent = '';
   document.getElementById('create-keybox').classList.remove('show');
 });
 
 document.getElementById('create-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const label = document.getElementById('create-label').value;
+  if (BUSY) return;
+  const label = document.getElementById('create-label').value.trim();
   document.getElementById('create-error').textContent = '';
+  const sharing = USERS.filter(u => sameLabel(u.user.label, label)).length;
+  if (sharing && !confirm('The label "' + label + '" is already used by ' + sharing + ' user(s). Create another user with it?')) return;
+  setBusy(true);
+  setStatus('work', 'Working: creating "' + label + '" …');
   try {
-    const result = await api('/api/users', { method: 'POST', body: JSON.stringify({ label }) });
-    showRawKey(result.rawKey);
+    const result = await api('/api/users', { method: 'POST', body: JSON.stringify({ label, keyTtlSeconds: keyTtl() }) });
+    showRawKey(result.rawKey, result.user);
     document.getElementById('create-label').value = '';
-    await refresh();
+    setStatus('ok', 'Done: created ' + who(result.user) + ' — save the key now, it is shown once.');
   } catch (err) {
-    document.getElementById('create-error').textContent = 'Failed: ' + err.message;
+    document.getElementById('create-error').textContent = explain(err.message);
+    setStatus('fail', explain(err.message));
+  } finally {
+    setBusy(false);
+    try { await refresh(); } catch {}
   }
 });
 

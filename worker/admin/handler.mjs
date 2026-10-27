@@ -51,6 +51,9 @@ import { checkRateLimit, hashedIpKey } from '../rateLimit.mjs';
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const MAX_BODY_BYTES = 4096;
 const MAX_LABEL_LENGTH = 200;
+// P2.6: upper bound for a key lifetime requested through this API (create and
+// replace-key). Absent or null still means "no expiry".
+export const MAX_KEY_TTL_SECONDS = 60 * 60 * 24 * 365;
 const ACTIONS = new Set(['revoke-key', 'revoke-session', 'reset-device', 'replace-key', 'status']);
 // Not forwarded to either binding call below — the real, documented
 // contract fixes limit/period via wrangler.admin.jsonc's `ratelimits[].simple`
@@ -188,9 +191,13 @@ async function runAction(action, user, body) {
     return result.ok ? json({ ok: true }) : json({ error: 'not_found' }, 404);
   }
   if (action === 'replace-key') {
-    // Expiry is preserved inside AccessUser (M-06); no TTL is passed from here,
-    // so the Admin API cannot extend a key's lifetime.
-    const result = await user.replaceKey({ expectedKeyVersion: body.expectedKeyVersion });
+    // Expiry is decided inside AccessUser (M-06): the old key's deadline is
+    // inherited, and the optional keyTtlSeconds (P2.6) can only shorten it or
+    // put a deadline on an unlimited key — the Admin API can never extend a
+    // key's lifetime.
+    const keyTtlSeconds = body.keyTtlSeconds ?? null;
+    if (keyTtlSeconds !== null && !isValidKeyTtl(keyTtlSeconds)) return json({ error: 'invalid_ttl' }, 400);
+    const result = await user.replaceKey({ expectedKeyVersion: body.expectedKeyVersion, ttlSeconds: keyTtlSeconds });
     if (result.reason === 'key_expired') {
       return json({ error: 'key_expired', recovery: 'extension_requires_explicit_owner_action' }, 409);
     }
@@ -217,7 +224,7 @@ async function createUser(request, env, registry) {
   // positive integer. (Before B4-F01 a malformed value silently became "no
   // expiry" — the opposite of what the caller asked for.)
   const keyTtlSeconds = body.keyTtlSeconds ?? null;
-  if (keyTtlSeconds !== null && !isPositiveInteger(keyTtlSeconds)) return json({ error: 'invalid_ttl' }, 400);
+  if (keyTtlSeconds !== null && !isValidKeyTtl(keyTtlSeconds)) return json({ error: 'invalid_ttl' }, 400);
 
   // Registry first: a creation that fails half-way stays visible as `pending`.
   // If reserve() itself fails, nothing that grants access exists yet: 503,
@@ -233,6 +240,7 @@ async function createUser(request, env, registry) {
 }
 
 const isPositiveInteger = (value) => Number.isInteger(value) && value > 0;
+const isValidKeyTtl = (value) => isPositiveInteger(value) && value <= MAX_KEY_TTL_SECONDS;
 
 // The recorded policy → AccessUser.init options. A 'ttl' policy passes the
 // exact absolute deadline fixed at request time (P2.4-C: previously a
@@ -384,7 +392,7 @@ async function routeRecovery(request, env, parts) {
       if (keyPolicy.mode !== 'unknown') return json({ error: 'key_policy_fixed', userId: entry.userId }, 409);
       const decision = body.keyPolicy === 'none'
         ? { policy: 'none', seconds: null }
-        : body.keyPolicy === 'ttl' && isPositiveInteger(body.keyTtlSeconds)
+        : body.keyPolicy === 'ttl' && isValidKeyTtl(body.keyTtlSeconds)
           ? { policy: 'ttl', seconds: body.keyTtlSeconds }
           : null;
       if (!decision) return json({ error: 'invalid_key_policy' }, 400);

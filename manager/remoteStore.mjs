@@ -61,12 +61,15 @@ export function createRemoteAdminStore({ baseUrl, token, serviceCredentials, fet
     // second user. A creation that already happened answers 409
     // already_created: the raw key is not recoverable and the OWNER must
     // explicitly replace it.
-    async createUser(label) {
+    // keyTtlSeconds (P2.6) travels with the same requestId on the retry, so
+    // the Admin Worker records one key policy for the creation.
+    async createUser(label, { keyTtlSeconds = null } = {}) {
       const requestId = randomToken(16);
+      const body = { label, requestId, ...(keyTtlSeconds === null ? {} : { keyTtlSeconds }) };
       let result;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          result = await call('POST', '/admin/users', { label, requestId });
+          result = await call('POST', '/admin/users', body);
         } catch {
           result = null;
           continue;
@@ -121,10 +124,13 @@ export function createRemoteAdminStore({ baseUrl, token, serviceCredentials, fet
       return expect(await call('POST', userPath(userId) + '/reset-device', {}));
     },
 
-    async replaceKey(userId) {
+    async replaceKey(userId, { ttlSeconds = null } = {}) {
       const state = expect(await call('GET', userPath(userId)));
       if (state.ok === false) return state;
-      const replaced = expect(await call('POST', userPath(userId) + '/replace-key', { expectedKeyVersion: state.user.keyVersion }));
+      const replaced = expect(await call('POST', userPath(userId) + '/replace-key', {
+        expectedKeyVersion: state.user.keyVersion,
+        ...(ttlSeconds === null ? {} : { keyTtlSeconds: ttlSeconds }),
+      }));
       if (replaced.ok === false) return replaced;
       return { ok: true, rawKey: replaced.rawKey, key: replaced.key };
     },

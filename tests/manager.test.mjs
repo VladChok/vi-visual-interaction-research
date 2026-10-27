@@ -553,3 +553,133 @@ test('P2.5 M-1 6. the CSP survives the real Node bridge, and Host/token guards a
     await closeServer(server);
   }
 });
+
+// ---- P2.6: Access Manager hardening ----------------------------------------
+
+const post = (url, body) => req(url, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', origin: ORIGIN, 'x-owner-token': TOKEN },
+  body: JSON.stringify(body),
+});
+
+test('P2.6 1. a second state-changing call while one runs gets 409 busy; reads and later calls still work', async () => {
+  const store = createDomainStore(createMemoryBackend());
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const slowStore = { ...store, async createUser(...args) { await gate; return store.createUser(...args); } };
+  const handle = createManagerHandler({ store: slowStore, ownerToken: TOKEN, origin: ORIGIN, host: HOST });
+
+  const first = handle(post('/api/users', { label: 'double-click' }));
+  const second = await handle(post('/api/users', { label: 'double-click' }));
+  assert.equal(second.status, 409);
+  assert.deepEqual(await second.json(), { error: 'busy' });
+  const replaceMeanwhile = await handle(post('/api/users/x/replace-key', {}));
+  assert.equal(replaceMeanwhile.status, 409, 'replace is guarded by the same lock');
+  const read = await handle(req('/api/state', { headers: { 'x-owner-token': TOKEN } }));
+  assert.equal(read.status, 200, 'reads are never blocked');
+
+  release();
+  assert.equal((await first).status, 200);
+  assert.equal((await store.listUsers()).length, 1, 'exactly one user from the double click');
+  assert.equal((await handle(post('/api/users', { label: 'after' }))).status, 200, 'the lock is released');
+});
+
+test('P2.6 2. the lock is released after a failing call', async () => {
+  const store = createDomainStore(createMemoryBackend());
+  const failing = { ...store, async createUser() { throw new Error('boom'); } };
+  const handle = createManagerHandler({ store: failing, ownerToken: TOKEN, origin: ORIGIN, host: HOST });
+  await assert.rejects(handle(post('/api/users', { label: 'x' })));
+  const { user } = await store.createUser('still-works');
+  assert.equal((await handle(post(`/api/users/${user.userId}/revoke-session`, {}))).status, 404, 'no_active_session, not busy');
+});
+
+test('P2.6 3. key lifetime: create and replace pass a valid TTL through, refuse an invalid one, and never extend a deadline', async () => {
+  const { MAX_KEY_TTL_SECONDS } = await import('../manager/handler.mjs');
+  const { handle, store } = makeHandler();
+  for (const keyTtlSeconds of [0, -5, 1.5, '3600', MAX_KEY_TTL_SECONDS + 1]) {
+    const res = await handle(post('/api/users', { label: 'bad-ttl', keyTtlSeconds }));
+    assert.equal(res.status, 400, JSON.stringify(keyTtlSeconds));
+    assert.deepEqual(await res.json(), { error: 'invalid_ttl' });
+  }
+  assert.equal((await store.listUsers()).length, 0, 'nothing was created');
+
+  const before = Date.now();
+  const created = await (await handle(post('/api/users', { label: 'ttl-user', keyTtlSeconds: 3600 }))).json();
+  const [key] = await store.getKeysForUser(created.user.userId);
+  const deadline = Date.parse(key.expiresAt);
+  assert.ok(deadline >= before + 3600_000 && deadline <= Date.now() + 3600_000);
+
+  const unlimited = await (await handle(post('/api/users', { label: 'no-expiry', keyTtlSeconds: null }))).json();
+  assert.equal((await store.getKeysForUser(unlimited.user.userId))[0].expiresAt, null);
+
+  const bad = await handle(post(`/api/users/${created.user.userId}/replace-key`, { keyTtlSeconds: -1 }));
+  assert.equal(bad.status, 400);
+  const longer = await (await handle(post(`/api/users/${created.user.userId}/replace-key`, { keyTtlSeconds: 7200 }))).json();
+  assert.equal(longer.key.expiresAt, key.expiresAt, 'a longer TTL cannot extend');
+  const limited = await (await handle(post(`/api/users/${unlimited.user.userId}/replace-key`, { keyTtlSeconds: 60 }))).json();
+  assert.ok(limited.key.expiresAt, 'a TTL limits a formerly unlimited key');
+});
+
+test('P2.6 4. state rows tell users with the same label apart: id, createdAt, key version and dates, session expiry', async () => {
+  const { handle } = makeHandler();
+  for (let i = 0; i < 2; i++) await handle(post('/api/users', { label: 'same-label' }));
+  const { users } = await (await handle(req('/api/state', { headers: { 'x-owner-token': TOKEN } }))).json();
+  assert.equal(users.length, 2);
+  assert.notEqual(users[0].user.userId, users[1].user.userId);
+  for (const row of users) {
+    assert.ok(Date.parse(row.user.createdAt), 'user createdAt');
+    assert.equal(row.user.keyVersion, 1);
+    assert.ok(Date.parse(row.keys[0].createdAt), 'key createdAt');
+    assert.ok('version' in row.keys[0] && 'expiresAt' in row.keys[0]);
+  }
+});
+
+test('P2.6 5. the page offers a key-lifetime choice, a live status region, confirmations naming the target, and no alert()', async () => {
+  const { handle } = makeHandler();
+  const html = await (await handle(req('/'))).text();
+  assert.match(html, /<select id="key-ttl">/);
+  for (const value of ['86400', '604800', '2592000', '7776000', '']) assert.ok(html.includes(`<option value="${value}"`), value);
+  assert.match(html, /<option value="2592000" selected>/, '30 days is the default');
+  assert.match(html, /<p id="status" role="status" aria-live="polite">/);
+  assert.match(html, /id="create-keyfor"/);
+  assert.doesNotMatch(html, /\balert\(/);
+  assert.ok(html.includes("confirm(verb + ' ' + who(user)"), 'every action confirms its exact target');
+  assert.ok(html.includes('function setBusy(on)'));
+  assert.ok(html.includes('same label'));
+});
+
+test('P2.6 6. the DO adapter sends keyTtlSeconds on create (same requestId on the retry) and on replace; null sends nothing', async () => {
+  const calls = [];
+  let failFirst = true;
+  const fetchImpl = async (url, init) => {
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ url: String(url), method: init.method, body });
+    if (failFirst && init.method === 'POST' && String(url).endsWith('/admin/users')) {
+      failFirst = false;
+      return Response.json({ error: 'creation_incomplete' }, { status: 503 });
+    }
+    if (init.method === 'POST' && String(url).endsWith('/admin/users')) {
+      return Response.json({ user: { userId: 'u1', label: body.label }, rawKey: 'k', registryState: 'ready' }, { status: 201 });
+    }
+    if (init.method === 'GET') return Response.json({ user: { userId: 'u1', keyVersion: 3 } });
+    return Response.json({ ok: true, rawKey: 'k2', key: { keyId: 'x', status: 'unused', expiresAt: null } });
+  };
+  const remote = createRemoteAdminStore({ baseUrl: 'https://admin.example.test', token: 'dev', fetchImpl });
+  await remote.createUser('ttl', { keyTtlSeconds: 86400 });
+  const creates = calls.filter(c => c.method === 'POST' && c.url.endsWith('/admin/users'));
+  assert.equal(creates.length, 2);
+  assert.equal(creates[0].body.requestId, creates[1].body.requestId, 'one requestId across the retry');
+  assert.ok(creates.every(c => c.body.keyTtlSeconds === 86400));
+
+  calls.length = 0;
+  await remote.createUser('none');
+  assert.equal('keyTtlSeconds' in calls[0].body, false, 'no expiry = no field');
+
+  calls.length = 0;
+  await remote.replaceKey('u1', { ttlSeconds: 3600 });
+  const replace = calls.find(c => c.url.endsWith('/replace-key'));
+  assert.deepEqual(replace.body, { expectedKeyVersion: 3, keyTtlSeconds: 3600 });
+  calls.length = 0;
+  await remote.replaceKey('u1');
+  assert.deepEqual(calls.find(c => c.url.endsWith('/replace-key')).body, { expectedKeyVersion: 3 });
+});

@@ -66,7 +66,21 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
+// P2.6: same bound as the Admin Worker (worker/admin/handler.mjs). Absent or
+// null means "no expiry"; anything else must be a whole number of seconds.
+export const MAX_KEY_TTL_SECONDS = 60 * 60 * 24 * 365;
+const INVALID_TTL = Symbol('invalid_ttl');
+
+function parseKeyTtl(value) {
+  if (value === undefined || value === null) return null;
+  return Number.isInteger(value) && value > 0 && value <= MAX_KEY_TTL_SECONDS ? value : INVALID_TTL;
+}
+
 export function createManagerHandler({ store, ownerToken, origin, host, backendLabel = 'local JSON store' }) {
+  // P2.6 double-submit guard: one state-changing call at a time per Manager.
+  // A second click (or a second tab) while one is running gets 409 `busy`
+  // instead of a second create or replace.
+  let mutating = false;
   function hasValidOwnerToken(request) {
     return constantTimeEqual(request.headers.get('x-owner-token'), ownerToken);
   }
@@ -99,7 +113,14 @@ export function createManagerHandler({ store, ownerToken, origin, host, backendL
     if (url.pathname.startsWith('/api/')) {
       if (!hasValidOwnerToken(request)) return json({ error: 'forbidden_token' }, 403);
       if (request.method !== 'GET' && !hasValidOrigin(request)) return json({ error: 'forbidden_origin' }, 403);
-      return routeApi(url, request, store);
+      if (request.method === 'GET' || url.pathname === '/api/login') return routeApi(url, request, store);
+      if (mutating) return json({ error: 'busy' }, 409);
+      mutating = true;
+      try {
+        return await routeApi(url, request, store);
+      } finally {
+        mutating = false;
+      }
     }
 
     return plainText('Not found', 404);
@@ -122,16 +143,23 @@ function json(body, status = 200) {
 // Allow-listed row for GET /api/state, same shape for both backends. Digests,
 // raw keys, and session/device ids are never included — in the local store
 // those ids ARE the cookie values.
+// P2.6: createdAt and keyVersion tell apart users that share a label.
 function publicUserFields(user) {
-  return { userId: user.userId, label: user.label, status: user.status };
+  return {
+    userId: user.userId, label: user.label, status: user.status,
+    keyVersion: user.keyVersion ?? null, createdAt: user.createdAt ?? null,
+  };
 }
 
 function stateRow({ user, keys, device, session, lastLoginAt, registryState }) {
   return {
     user: publicUserFields(user),
-    keys: keys.map(k => ({ keyId: k.keyId, status: k.status, expiresAt: k.expiresAt ?? null, claimedAt: k.claimedAt ?? null })),
+    keys: keys.map(k => ({
+      keyId: k.keyId, version: k.version ?? null, status: k.status,
+      createdAt: k.createdAt ?? null, expiresAt: k.expiresAt ?? null, claimedAt: k.claimedAt ?? null,
+    })),
     device: device ? { claimed: true, boundAt: device.boundAt ?? null } : null,
-    session: session ? { status: session.status, lastSeenAt: session.lastSeenAt ?? null } : null,
+    session: session ? { status: session.status, lastSeenAt: session.lastSeenAt ?? null, expiresAt: session.expiresAt ?? null } : null,
     lastLoginAt: lastLoginAt ?? null,
     ...(registryState ? { registryState } : {}),
   };
@@ -192,7 +220,9 @@ async function routeApi(url, request, store) {
   if (path === '/api/users' && request.method === 'POST') {
     const body = await safeJson(request);
     if (!body.label) return json({ error: 'label_required' }, 400);
-    const created = await store.createUser(String(body.label));
+    const keyTtlSeconds = parseKeyTtl(body.keyTtlSeconds);
+    if (keyTtlSeconds === INVALID_TTL) return json({ error: 'invalid_ttl' }, 400);
+    const created = await store.createUser(String(body.label), { keyTtlSeconds });
     if (created.ok === false) return json(recoveryErrorFields(created), created.status ?? 409);
     return json({
       user: publicUserFields(created.user),
@@ -264,9 +294,12 @@ async function routeApi(url, request, store) {
 
     if (action === 'replace-key') {
       // The local store needs the version it is replacing (compare-and-swap,
-      // F01); the DO adapter reads and passes it itself.
+      // F01); the DO adapter reads and passes it itself. ttlSeconds (P2.6)
+      // can only shorten an inherited deadline, in both stores (M-06).
+      const ttlSeconds = parseKeyTtl(body.keyTtlSeconds);
+      if (ttlSeconds === INVALID_TTL) return json({ error: 'invalid_ttl' }, 400);
       const current = typeof store.getUser === 'function' ? await store.getUser(userId) : null;
-      const result = await store.replaceKey(userId, current ? { expectedKeyVersion: current.keyVersion } : undefined);
+      const result = await store.replaceKey(userId, { ...(current ? { expectedKeyVersion: current.keyVersion } : {}), ttlSeconds });
       if (!result.ok) {
         // Local store reports `reason`, the DO adapter `error` (M-06: an
         // expired key is never silently re-issued).
